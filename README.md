@@ -381,6 +381,11 @@ Em vez de digitar tudo, a equipe anexa ao produto os arquivos que já existem (b
 ## O que eu faria diferente em produção
 
 **Segurança**
+- **Recuperação de senha e autenticação em dois fatores (o que falta para um MVP completo).** Hoje, quem esquece a senha depende de um admin ou do proprietário redefini-la pela tela **Equipe**. Mas quem criou a empresa sozinho é o **único** proprietário: se ele esquecer a senha, não existe ninguém para redefinir, e a conta fica trancada para sempre. Eu resolveria em duas etapas:
+  1. **"Esqueci minha senha" por e-mail.** A pessoa informa o e-mail e recebe um link com um token para definir a nova senha. O token é aleatório, de **uso único**, vale poucos minutos e fica no banco só como **hash** (a mesma técnica do refresh token). A resposta é igual exista o e-mail ou não, para não revelar quem tem cadastro, e o pedido tem rate limit. Ao trocar a senha, todas as sessões da pessoa caem (o `revokeUserSessions` já existe) e o pedido e a troca vão para os Logs.
+  2. **Dois fatores com TOTP** (Google Authenticator, Authy, 1Password). A pessoa ativa lendo um QR code; o segredo fica cifrado no banco, e o login passa a pedir o código de 6 dígitos depois da senha. Junto vêm **códigos de recuperação** de uso único (guardados como hash), para quem perder o celular. Com o 2FA ativo, a recuperação de senha **também pede o código**: assim, quem invadir o e-mail da pessoa não consegue tomar a conta. O proprietário poderia exigir 2FA de admins e proprietários.
+
+  O e-mail resolve o "único proprietário trancado"; o TOTP fecha a brecha de que quem controla o e-mail controla a conta. A base já está pronta: sessões revogáveis, refresh token com rotação, logs gravados na mesma transação e rate limit.
 - Segredos (`JWT_SECRET`, chave do LLM) num secret manager com rotação.
 - **Rate limit com o contador fora do processo.** Hoje cada limite (login, renovação, chat, chat público) conta na memória da API: com várias instâncias atrás de um load balancer, cada uma contaria separado, e um restart zera tudo. O `express-rate-limit` aceita trocar só o armazenamento, sem mexer nas rotas:
   - **Redis** (`rate-limit-redis`), a escolha natural: contador atômico (`INCR` + expiração) em memória, rápido e compartilhado entre instâncias;
