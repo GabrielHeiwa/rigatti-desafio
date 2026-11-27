@@ -2,7 +2,7 @@
 
 Plataforma onde **empresas cadastram seus produtos** e um **agente de IA responde perguntas consultando o catálogo real no MongoDB**, sempre restrito à empresa do usuário logado.
 
-- **Backend:** Node.js · Express 5 · MongoDB (Mongoose) · TypeScript · Zod · LLM com tool calling (**OpenAI** por padrão, **Claude** como alternativa, sem mudar o agente)
+- **Backend:** Node.js · Express 5 · MongoDB (Mongoose) · TypeScript · Zod · LLM da **OpenAI** com tool calling, atrás de uma interface (`LlmClient`) que deixa trocar ou somar provedores sem mudar o agente
 - **Frontend:** React 19 · TypeScript · Vite · Tailwind CSS 4 · TanStack Query · React Router
 - **Extras (bônus):** TypeScript no backend, streaming da resposta via SSE, upload de imagem, dark mode, 135 testes de API e 19 testes e2e com Playwright, Docker Compose. Além do pedido: **chat público por empresa** (link sem login), papel de **proprietário**, **logs de auditoria** e permissões com CASL compartilhadas entre API e front.
 
@@ -58,7 +58,7 @@ A tela de login tem botões para entrar com cada conta em um clique.
 > **Senha do seed (`SEED_PASSWORD`):** a senha das seis contas acima vem da variável de ambiente `SEED_PASSWORD` (mínimo 8 caracteres, a mesma regra do cadastro). Sem ela, o padrão é `BalcaoDemo@2026`, para o projeto subir sem `.env`. O seed só lê a variável na hora em que roda, então trocar a senha só vale depois de um novo seed: `npm run seed` no modo local, ou recriar o volume do Mongo no Docker (`docker compose down -v`), porque lá o seed roda só com o banco vazio (`--if-empty`). A senha não aparece mais em logs. Os testes usam um valor próprio, definido em `test/setup.ts`.
 > Os botões de login rápido do front usam a mesma senha padrão (`DEMO_PASSWORD` em `apps/web/src/lib/constants.ts`). Se você trocar a senha, entre digitando a nova.
 
-> **Agente de IA:** o provedor padrão é a **OpenAI** (`OPENAI_API_KEY`, modelo `gpt-5.4-mini`). Para usar **Claude**, defina `LLM_PROVIDER=anthropic` e `ANTHROPIC_API_KEY` (modelo `claude-opus-5-5`). O modelo pode ser trocado em `LLM_MODEL`.
+> **Agente de IA:** usa a **OpenAI** (`OPENAI_API_KEY`, modelo `gpt-5.4-mini`, trocável em `LLM_MODEL`).
 > Sem a chave, todo o sistema funciona, exceto o chat, que responde `503` com uma mensagem dizendo o que configurar.
 
 ### Testes
@@ -104,7 +104,7 @@ apps/
 │   │   │   ├── products/         model · repository · service · schemas · routes
 │   │   │   ├── companies/        empresa: slug do link público e interruptor do chat público
 │   │   │   ├── public/           chat público por empresa (sem login, rate limit por IP e por empresa)
-│   │   │   └── chat/             llm/ (porta + adaptadores OpenAI e Anthropic) · agent (loop) · tools · service · respond (JSON/SSE) · routes
+│   │   │   └── chat/             llm/ (porta + adaptador OpenAI) · agent (loop) · tools · service · respond (JSON/SSE) · routes
 │   │   ├── shared/               erros, contexto da requisição, validação, logger
 │   │   │   ├── abilities.ts      permissões por papel (CASL), legíveis como frases
 │   │   │   ├── constants.ts      todas as constantes do backend, por seção (limites, upload, agente...)
@@ -141,7 +141,7 @@ flowchart LR
 
 | Interface | Implementações | O que a troca permite |
 |---|---|---|
-| `LlmClient` (`modules/chat/llm`) | `OpenAiLlmClient`, `AnthropicLlmClient` · `ScriptedLlm` nos testes | Trocar de provedor pelo `LLM_PROVIDER` sem mudar o agente |
+| `LlmClient` (`modules/chat/llm`) | `OpenAiLlmClient` · `ScriptedLlm` nos testes | Testar o agente sem chave nem custo; e somar outro provedor ou um cliente com fallback entre vários (ver produção) sem mudar o agente |
 | `FileStorage` (`shared/storage`) | `LocalDiskStorage` · `InMemoryStorage` nos testes | Ir para S3/MinIO com uma classe nova e uma linha no `server.ts`, sem mexer na rota de upload |
 
 **Onde não criei interface:** o `ProductRepository` é uma classe concreta. O MongoDB é requisito, os testes rodam contra um Mongo de verdade (em memória), e uma `IProductRepository` com uma implementação só seria cerimônia.
@@ -178,7 +178,7 @@ sequenceDiagram
     participant U as Usuário
     participant API as POST /chat
     participant A as Agente (loop)
-    participant M as LLM (OpenAI ou Claude)
+    participant M as LLM (OpenAI)
     participant DB as MongoDB
     U->>API: { message } + JWT
     API->>A: ctx = { companyId, companyName } (do token)
@@ -204,11 +204,10 @@ sequenceDiagram
 - **Histórico:** uma conversa por usuário no Mongo (também com `companyId` e com o guard). Vão ao modelo só os **turnos de texto** das últimas 20 mensagens. Os passos intermediários de tools não são reenviados: economiza tokens e os dados são consultados de novo, sempre atualizados.
 - **Streaming (bônus):** `POST /chat` responde JSON por padrão. Com `Accept: text/event-stream` responde via **SSE** com eventos `tool_call` (a UI mostra "Buscando produtos 'fone'…"), `text` (deltas) e `done` (resposta final + produtos). Usei SSE em vez de WebSocket porque o fluxo é unidirecional (servidor → cliente) e funciona sobre HTTP comum, sem infraestrutura extra. No front, `EventSource` só faz GET, então leio o stream com `fetch` + `ReadableStream`.
 - **Cards de produto no chat:** a resposta final traz só os produtos **citados no texto** (não todo resultado de busca).
-- **Agente independente de provedor (porta + adaptadores):** o loop só conhece um formato neutro de conversa (`llm/types.ts`: mensagens `user`/`assistant`/`tool`, `ToolCallRequest`, `stopReason`). Cada provedor é um adaptador que traduz para a API dele:
+- **Agente independente de provedor (porta + adaptador):** o loop só conhece um formato neutro de conversa (`llm/types.ts`: mensagens `user`/`assistant`/`tool`, `ToolCallRequest`, `stopReason`). O provedor é um adaptador que traduz para a API dele:
   - **OpenAI** (`llm/openai.ts`, padrão): Chat Completions com streaming. No stream, cada tool call chega fatiada (id e nome num chunk, os argumentos JSON em vários) e o adaptador remonta. JSON de argumentos quebrado vira um input que a validação da tool rejeita, sem derrubar a conversa.
-  - **Anthropic** (`llm/anthropic.ts`): Messages API. Os resultados de tools vão agrupados numa mensagem `user`, e a resposta original (com os blocos de raciocínio) volta intacta no turno seguinte (`providerData`).
-  - Trocar de provedor é configuração (`LLM_PROVIDER`). O agente, as tools e os testes não mudam. Também permite testar sem chamar API nenhuma (LLM roteirizado).
-- **Modelos e custo:** `gpt-5.4-mini` (OpenAI) ou `claude-opus-5-5` com `effort: "low"` (Anthropic). Chat de catálogo não precisa do modelo mais caro: um modelo menor responde mais rápido e barato. Configurável por `LLM_MODEL`.
+  - O agente, as tools e os testes não conhecem o SDK. Isso permite testar sem chamar API nenhuma (LLM roteirizado) e, em produção, colocar outros provedores ou um fallback entre vários atrás da mesma interface (ver "O que eu faria diferente em produção").
+- **Modelo e custo:** `gpt-5.4-mini`. Chat de catálogo não precisa do modelo mais caro: um modelo menor responde mais rápido e barato. Configurável por `LLM_MODEL`.
 - **Sem chave de API:** o chat responde `503` com mensagem clara, e o resto do sistema funciona. Não há mock silencioso em runtime, para não parecer que a IA funciona quando não funciona.
 
 ### 3. Autenticação e permissões
@@ -385,9 +384,21 @@ sequenceDiagram
   3. **Tolerância a erro de digitação** (resolve "Bluetoh"). É uma busca aproximada, que aceita até 1 ou 2 letras diferentes. O caminho natural é o operador `text` com `fuzzy` do **Atlas Search** (Lucene), que também traz o BM25 como ranking no lugar da pontuação manual do passo 1.
 
   Busca semântica (embeddings + `$vectorSearch`) só entraria se, mesmo com sinônimos, os usuários continuassem descrevendo os produtos com palavras que não aparecem em lugar nenhum do catálogo.
-- **Prompt caching** (OpenAI e Anthropic) com prefixo estável (system prompt + tools primeiro), para reduzir custo e latência.
+- **Prompt caching** com prefixo estável (system prompt + tools primeiro), para reduzir custo e latência.
 - Fila (BullMQ/SQS) para o chat se a demanda crescer, com o SSE lendo de um canal pub/sub. Também dá para deixar a API stateless atrás de load balancer.
 - MongoDB em replica set de **três nós** (hoje é um nó só: tem transação, mas não redundância nem failover), ou o Atlas, que já é assim; e, se necessário, sharding por `companyId`.
+
+**Agente de IA: um gateway de modelos com fallback, em vez de um provedor só**
+
+Hoje o agente fala só com a OpenAI. Se ela cai, o chat para. E esses serviços caem com frequência: sob alta demanda, em picos de uso, é comum ver erro `429` (limite de requisições), `5xx` ou timeout por minutos seguidos. Já passei por isso em produção, e é o tipo de falha que o cliente final sente na hora. Em produção eu faria assim:
+
+1. **OpenRouter como primeira camada.** Uma API única, compatível com a da OpenAI (o adaptador atual serve trocando só a URL base e a chave), com acesso a modelos de várias empresas e fallback nativo: uma lista de modelos em ordem de preferência, e se o primeiro falha a requisição segue para o próximo.
+2. **Modelos escolhidos por benchmark, não por preferência.** Antes de entrar na lista, cada modelo candidato passa pelos mesmos testes do agente: um conjunto de perguntas com respostas esperadas, medindo se ele chama as tools corretamente, se respeita o catálogo (sem inventar produto nem preço), latência e custo por pergunta. Só os aprovados viram "equivalentes", e a ordem da lista sai dos resultados.
+3. **Fallback direto nas três principais empresas como última camada:** OpenAI, Anthropic (Claude) e Google (Gemini), cada uma pela própria API. Assim o atendimento não depende de uma empresa só, nem do próprio OpenRouter, que também é um ponto de falha.
+4. **Como a troca acontece:** erro `429`, `5xx` ou timeout passa para o próximo modelo da lista; um *circuit breaker* por modelo evita insistir num que está fora (ele sai da rotação por alguns minutos e volta sozinho); e cada resposta registra qual modelo respondeu, com custo por empresa.
+5. **Cuidados:** o formato de tool calling varia entre modelos, por isso só entra quem passou no benchmark. E a troca de modelo acontece entre perguntas ou recomeçando a pergunta do zero, nunca no meio do loop de tools, porque o estado intermediário de um provedor (por exemplo, os blocos de raciocínio que o Claude exige de volta no turno seguinte) não serve para outro.
+
+A arquitetura atual já prepara isso: o agente depende só da interface `LlmClient`. O fallback seria mais uma implementação dela (um `FallbackLlmClient` que recebe a lista de clientes e tenta um de cada vez), criada no `server.ts`. O agente, as tools e os testes não mudam.
 
 **Monitoramento**
 - Logs estruturados (já em JSON via pino) enviados para Datadog/Loki, com `requestId`, `companyId` e `userId`.
@@ -395,7 +406,7 @@ sequenceDiagram
 - Métricas do agente: tokens e custo **por tenant**, latência, nº de iterações, taxa de erro das tools e respostas sem dados.
 - Sentry para erros do front e da API, e alerta em qualquer `TenantGuardError` (significa bug de isolamento).
 - **Evals do agente:** um conjunto de perguntas com respostas esperadas, rodado no CI a cada mudança de prompt ou modelo.
-- Fallback entre provedores: se a OpenAI cair ou der rate limit, tentar o adaptador da Anthropic (a porta já permite), em vez de só mostrar erro.
+- Alerta quando o agente entra em fallback (o modelo principal caiu) e painel de qual modelo respondeu cada pergunta (ver **Agente de IA**, abaixo).
 
 **Produto e operação**
 - CI (lint, typecheck, testes) e deploy com preview por PR.

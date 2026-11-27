@@ -51,7 +51,7 @@ export function buildSystemPrompt(companyName: string): string {
  *     (com o companyId do CONTEXTO, nunca do modelo) e devolve os resultados.
  *  3. Repete até o modelo responder sem pedir tools ou bater o teto de iterações.
  *
- * O loop não conhece OpenAI nem Anthropic: fala com a porta LlmClient (ver llm/types.ts).
+ * O loop não conhece o SDK da OpenAI: fala com a porta LlmClient (ver llm/types.ts).
  */
 export async function runAgent({ llm, ctx, history, message, events }: AgentInput): Promise<AgentResult> {
   const system = buildSystemPrompt(ctx.companyName);
@@ -72,9 +72,8 @@ export async function runAgent({ llm, ctx, history, message, events }: AgentInpu
       return finish(replyParts, turn.stopReason);
     }
 
-    // Histórico só é acrescentado (append-only). providerData leva a resposta original
-    // do provedor (ex.: blocos de "thinking" da Anthropic), que precisa voltar intacta.
-    messages.push({ role: "assistant", content: turn.text, toolCalls: turn.toolCalls, providerData: turn.providerData });
+    // Histórico só é acrescentado (append-only)
+    messages.push({ role: "assistant", content: turn.text, toolCalls: turn.toolCalls });
 
     // Tools independentes rodam em paralelo; a ordem dos resultados é preservada.
     const results = await Promise.all(

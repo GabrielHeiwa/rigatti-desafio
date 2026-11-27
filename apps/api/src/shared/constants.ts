@@ -118,10 +118,9 @@ export const TOOL_MAX_RESULTS = 10;
 // Timeout e novas tentativas são operação e ficam no .env (LLM_TIMEOUT_MS, LLM_MAX_RETRIES).
 
 /** Modelo usado quando LLM_MODEL está vazio: llm/index */
-export const DEFAULT_LLM_MODELS = { openai: "gpt-5.4-mini", anthropic: "claude-opus-5-5" } as const;
-/** Teto de tokens de uma resposta do modelo: llm/openai, llm/anthropic */
+export const DEFAULT_LLM_MODEL = "gpt-5.4-mini";
+/** Teto de tokens de uma resposta do modelo: llm/openai */
 export const OPENAI_MAX_COMPLETION_TOKENS = 4_000;
-export const ANTHROPIC_MAX_TOKENS = 16_000;
 
 // ─── MongoDB ──────────────────────────────────────────────────────────────────
 

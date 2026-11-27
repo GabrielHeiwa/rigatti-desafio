@@ -5,8 +5,7 @@ import { ProductRepository } from "../products/product.repository.js";
 import { toProductDTO } from "../products/product.service.js";
 import { runAgent, type AgentEvents } from "./agent.js";
 import { ConversationModel } from "./conversation.model.js";
-import { requiredKeyName, type AgentMessage, type LlmClient } from "./llm/index.js";
-import { env } from "../../config/env.js";
+import { LLM_KEY_NAME, type AgentMessage, type LlmClient } from "./llm/index.js";
 import { CHAT_HISTORY_WINDOW, CHAT_STORED_MESSAGES_LIMIT } from "../../shared/constants.js";
 
 
@@ -18,7 +17,7 @@ export function chatService(llm: LlmClient | null) {
 
   return {
     ensureAvailable() {
-      if (!llm) throw serviceUnavailable(`Agente de IA não configurado: defina ${requiredKeyName(env)} no .env`);
+      if (!llm) throw serviceUnavailable(`Agente de IA não configurado: defina ${LLM_KEY_NAME} no .env`);
     },
 
     async history(ctx: RequestContext) {

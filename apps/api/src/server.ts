@@ -2,7 +2,7 @@ import path from "node:path";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
 import { connectDatabase, disconnectDatabase } from "./db/connection.js";
-import { createLlmClient, requiredKeyName } from "./modules/chat/llm/index.js";
+import { createLlmClient, LLM_KEY_NAME } from "./modules/chat/llm/index.js";
 import { logger } from "./shared/logger.js";
 import { LocalDiskStorage } from "./shared/storage/index.js";
 import { SHUTDOWN_TIMEOUT_MS } from "./shared/constants.js";
@@ -19,7 +19,7 @@ async function main() {
 
   const llm = createLlmClient(env);
   if (llm) logger.info(`Agente de IA: ${llm.provider} / ${llm.model}`);
-  else logger.warn(`${requiredKeyName(env)} não definida (LLM_PROVIDER=${env.LLM_PROVIDER}): o chat vai responder 503 até configurar a chave`);
+  else logger.warn(`${LLM_KEY_NAME} não definida: o chat vai responder 503 até configurar a chave`);
 
   const storage = new LocalDiskStorage(path.resolve(process.cwd(), env.UPLOAD_DIR), `${env.PUBLIC_URL}/uploads`);
   await storage.init();

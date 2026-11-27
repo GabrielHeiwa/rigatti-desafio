@@ -42,10 +42,9 @@ const envSchema = z.object({
   /** ...e teto por empresa, somando todos os visitantes (controle de custo do LLM) */
   PUBLIC_CHAT_COMPANY_LIMIT_MAX: z.coerce.number().int().positive().default(300),
   PUBLIC_CHAT_COMPANY_LIMIT_WINDOW_MIN: z.coerce.number().int().positive().default(60),
-  LLM_PROVIDER: z.enum(["openai", "anthropic"]).default("openai"),
+  /** Chave da OpenAI. Sem ela, tudo funciona menos o chat (responde 503) */
   OPENAI_API_KEY: z.string().optional(),
-  ANTHROPIC_API_KEY: z.string().optional(),
-  /** Vazio = modelo padrão do provedor (DEFAULT_LLM_MODELS em shared/constants.ts) */
+  /** Vazio = modelo padrão (DEFAULT_LLM_MODEL em shared/constants.ts) */
   LLM_MODEL: z.string().optional(),
   /** Tempo máximo de cada chamada ao provedor e quantas vezes o SDK re-tenta (429/5xx/conexão) */
   LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),

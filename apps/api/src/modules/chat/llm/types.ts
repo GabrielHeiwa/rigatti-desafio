@@ -1,10 +1,10 @@
 /**
  * Porta (interface) neutra para o modelo de linguagem.
  *
- * O agente fala SÓ com estes tipos, nunca com um SDK. Cada provedor (OpenAI, Anthropic)
- * é um adaptador que traduz este formato para a API dele e de volta.
- * Assim, trocar de provedor é configuração (LLM_PROVIDER), e os testes usam um LLM
- * falso, determinístico e sem custo.
+ * O agente fala SÓ com estes tipos, nunca com um SDK. Hoje há um adaptador real
+ * (OpenAI, llm/openai.ts) que traduz este formato para a API dele e de volta, e um falso
+ * nos testes (ScriptedLlm): determinístico e sem custo. Outro provedor, ou um cliente com
+ * fallback entre vários, é mais uma implementação desta interface, sem mudar o agente.
  */
 
 export interface ToolCallRequest {
@@ -20,11 +20,6 @@ export type AgentMessage =
       role: "assistant";
       content: string;
       toolCalls?: ToolCallRequest[];
-      /**
-       * Resposta original do provedor, opaca para o agente. O adaptador da Anthropic
-       * precisa reenviá-la intacta (blocos de "thinking") dentro do mesmo loop.
-       */
-      providerData?: unknown;
     }
   | { role: "tool"; toolCallId: string; content: string; isError?: boolean };
 
@@ -41,7 +36,6 @@ export interface LlmTurn {
   text: string;
   toolCalls: ToolCallRequest[];
   stopReason: StopReason;
-  providerData?: unknown;
 }
 
 export interface LlmTurnRequest {
