@@ -66,3 +66,10 @@ export function parseToolArguments(raw: string): unknown {
     return { __invalidJson: raw };
   }
 }
+
+/** Ajustes de rede do SDK do provedor (vêm do .env: LLM_TIMEOUT_MS, LLM_MAX_RETRIES). */
+export interface LlmClientOptions {
+  timeoutMs: number;
+  /** O SDK re-tenta 429/5xx/erros de conexão com backoff */
+  maxRetries: number;
+}

@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import type { ChatCompletionChunk, ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions";
-import { parseToolArguments, type AgentMessage, type LlmClient, type LlmTurn, type LlmTurnRequest, type StopReason, type ToolSpec } from "./types.js";
+import { parseToolArguments, type AgentMessage, type LlmClient, type LlmClientOptions, type LlmTurn, type LlmTurnRequest, type StopReason, type ToolSpec } from "./types.js";
+import { OPENAI_MAX_COMPLETION_TOKENS } from "../../../shared/constants.js";
 
 /**
  * Adaptador OpenAI (Chat Completions com streaming + tool calling).
@@ -13,9 +14,9 @@ export class OpenAiLlmClient implements LlmClient {
   constructor(
     apiKey: string,
     readonly model: string,
+    { timeoutMs, maxRetries }: LlmClientOptions,
   ) {
-    // O SDK já re-tenta 429/5xx/erros de conexão com backoff
-    this.client = new OpenAI({ apiKey, maxRetries: 2, timeout: 60_000 });
+    this.client = new OpenAI({ apiKey, maxRetries, timeout: timeoutMs });
   }
 
   async createTurn(request: LlmTurnRequest, onText: (delta: string) => void): Promise<LlmTurn> {
@@ -23,7 +24,7 @@ export class OpenAiLlmClient implements LlmClient {
       model: this.model,
       messages: toOpenAiMessages(request.system, request.messages),
       tools: toOpenAiTools(request.tools),
-      max_completion_tokens: 4_000,
+      max_completion_tokens: OPENAI_MAX_COMPLETION_TOKENS,
       stream: true,
     });
     return accumulateStream(stream, onText);

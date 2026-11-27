@@ -1,5 +1,6 @@
 import { Schema, model, type InferSchemaType, type HydratedDocument } from "mongoose";
 import { ROLES } from "../../shared/context.js";
+import { NAME_MAX_LENGTH } from "../../shared/constants.js";
 
 /**
  * Usuários pertencem a exatamente uma empresa.
@@ -14,7 +15,7 @@ import { ROLES } from "../../shared/context.js";
 const userSchema = new Schema(
   {
     companyId: { type: Schema.Types.ObjectId, ref: "Company", required: true, index: true },
-    name: { type: String, required: true, trim: true, maxlength: 120 },
+    name: { type: String, required: true, trim: true, maxlength: NAME_MAX_LENGTH },
     email: { type: String, required: true, trim: true, lowercase: true, unique: true },
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, enum: ROLES, required: true, default: "user" },

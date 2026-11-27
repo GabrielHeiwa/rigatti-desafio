@@ -7,6 +7,9 @@ import { ChatPage } from "./pages/ChatPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ProductsPage } from "./pages/ProductsPage";
 import { TeamPage } from "./pages/TeamPage";
+import { AuditPage } from "./pages/AuditPage";
+import { PublicChatPage } from "./pages/PublicChatPage";
+import type { Action, Subject } from "./lib/ability";
 
 function FullScreenLoader() {
   return (
@@ -16,11 +19,12 @@ function FullScreenLoader() {
   );
 }
 
-function RequireAuth({ children, admin }: { children: ReactNode; admin?: boolean }) {
-  const { user, restoring, isAdmin } = useAuth();
+/** `can`: permissão exigida para a rota, ex.: ["read", "AuditLog"]. Sem ela, volta para Produtos. */
+function RequireAuth({ children, can }: { children: ReactNode; can?: [Action, Subject] }) {
+  const { user, restoring, ability } = useAuth();
   if (restoring) return <FullScreenLoader />;
   if (!user) return <Navigate to="/login" replace />;
-  if (admin && !isAdmin) return <Navigate to="/products" replace />;
+  if (can && ability.cannot(...can)) return <Navigate to="/products" replace />;
   return children;
 }
 
@@ -29,6 +33,8 @@ export function App() {
 
   return (
     <Routes>
+      {/* Chat público de cada empresa: sem login */}
+      <Route path="/c/:slug" element={<PublicChatPage />} />
       <Route path="/login" element={restoring ? <FullScreenLoader /> : user ? <Navigate to="/products" replace /> : <LoginPage />} />
       <Route
         element={
@@ -42,8 +48,16 @@ export function App() {
         <Route
           path="/team"
           element={
-            <RequireAuth admin>
+            <RequireAuth can={["read", "User"]}>
               <TeamPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/logs"
+          element={
+            <RequireAuth can={["read", "AuditLog"]}>
+              <AuditPage />
             </RequireAuth>
           }
         />

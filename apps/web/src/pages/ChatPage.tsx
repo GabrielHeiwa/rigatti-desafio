@@ -1,283 +1,204 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowUp, Bot, Database, Loader2, RotateCcw, Square } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bot, Check, Copy, Link2, RotateCcw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import { toast } from "sonner";
-import { Markdown } from "@/components/Markdown";
-import { ProductImage } from "@/components/ProductImage";
-import { Button, Skeleton } from "@/components/ui";
+import { ChatThread } from "@/components/chat/ChatThread";
+import { newMessageId, useAgentChat, type StreamFn } from "@/components/chat/useAgentChat";
+import { ProductDetailSheet } from "@/components/ProductDetailSheet";
+import { Button, Dialog } from "@/components/ui";
 import { api, streamChat } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { ChatMessage, Product, ToolCall } from "@/lib/types";
-import { cn, formatBRL, initials } from "@/lib/utils";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
+import type { Product } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
-const SUGGESTIONS = [
-  "Quais categorias de produtos vocês têm?",
-  "O que vocês têm até R$ 100?",
-  "Qual é o produto mais caro do catálogo?",
-  "Me indica um presente legal?",
+/** Sugestões na voz de quem trabalha na loja (o chat público tem as do cliente) */
+const STAFF_SUGGESTIONS = [
+  "Quais produtos temos até R$ 100?",
+  "Quais são as categorias do catálogo?",
+  "Qual é o produto mais caro?",
+  "O que indicar de presente até R$ 150?",
 ];
 
-const TOOL_LABELS: Record<string, string> = {
-  search_products: "Buscando produtos",
-  get_product: "Consultando detalhes do produto",
-  list_categories: "Listando categorias",
-};
-
-let idCounter = 0;
-const newId = () => `m${Date.now()}-${idCounter++}`;
-
+/** Chat da equipe: o histórico fica no servidor, por usuário. */
 export function ChatPage() {
-  const { user } = useAuth();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState("");
-  const [busy, setBusy] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  useDocumentTitle("Assistente IA");
+  const { user, ability } = useAuth();
+  const queryClient = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const [initialQuestion] = useState(() => params.get("pergunta") ?? "");
+  const [confirmingClear, setConfirmingClear] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [detail, setDetail] = useState<Product | null>(null);
+
+  // A pergunta vinda de "Perguntar ao assistente" só preenche o campo: some da URL para não voltar no refresh
+  useEffect(() => {
+    if (params.has("pergunta")) setParams({}, { replace: true });
+  }, [params, setParams]);
+
+  const stream: StreamFn = useCallback((message, _history, handlers, signal) => streamChat(message, handlers, signal), []);
+  const chat = useAgentChat(stream);
+  const { setMessages } = chat;
 
   const history = useQuery({ queryKey: ["chat-history"], queryFn: api.chatHistory, staleTime: Infinity });
   useEffect(() => {
-    if (history.data) setMessages(history.data.data.map((m) => ({ ...m, id: newId(), status: "done" })));
-  }, [history.data]);
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages]);
-
-  useEffect(() => () => abortRef.current?.abort(), []);
+    if (history.data) setMessages(history.data.data.map((m) => ({ ...m, id: newMessageId(), status: "done" })));
+  }, [history.data, setMessages]);
 
   const clear = useMutation({
     mutationFn: api.clearChat,
     onSuccess: () => {
       setMessages([]);
-      inputRef.current?.focus();
+      queryClient.setQueryData(["chat-history"], { data: [] });
+      setConfirmingClear(false);
+      toast.success("Conversa apagada");
     },
     onError: (err) => toast.error(err.message),
   });
 
-  const patchAssistant = (id: string, fn: (m: ChatMessage) => ChatMessage) =>
-    setMessages((all) => all.map((m) => (m.id === id ? fn(m) : m)));
-
-  async function send(text: string) {
-    const message = text.trim();
-    if (!message || busy) return;
-    setInput("");
-    setBusy(true);
-
-    const assistantId = newId();
-    setMessages((all) => [
-      ...all,
-      { id: newId(), role: "user", content: message, products: [], status: "done" },
-      { id: assistantId, role: "assistant", content: "", products: [], toolCalls: [], status: "streaming" },
-    ]);
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-    try {
-      await streamChat(
-        message,
-        {
-          onText: (delta) => patchAssistant(assistantId, (m) => ({ ...m, content: m.content + delta })),
-          onToolCall: (call) => patchAssistant(assistantId, (m) => ({ ...m, toolCalls: [...(m.toolCalls ?? []), call] })),
-          onDone: (result) =>
-            patchAssistant(assistantId, (m) => ({ ...m, content: result.reply, products: result.products, toolCalls: result.toolCalls, status: "done" })),
-          onError: (msg) => patchAssistant(assistantId, (m) => ({ ...m, content: m.content || msg, status: "error" })),
-        },
-        controller.signal,
-      );
-    } finally {
-      // Interrompido (ou qualquer falha): fecha a bolha com o que chegou e libera o campo
-      patchAssistant(assistantId, (m) => (m.status === "streaming" ? { ...m, status: "done", content: m.content || "(resposta interrompida)" } : m));
-      setBusy(false);
-      abortRef.current = null;
-      inputRef.current?.focus();
-    }
-  }
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    void send(input);
-  };
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      void send(input);
-    }
-  };
-
-  const empty = !history.isPending && messages.length === 0;
-
   return (
     <div className="flex h-[calc(100dvh-3.5rem-4.5rem)] flex-col lg:h-dvh">
-      {/* Cabeçalho */}
-      <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3 sm:px-6 dark:border-zinc-800">
-        <div className="flex items-center gap-3">
-          <div className="relative flex size-9 items-center justify-center rounded-full bg-brand-700 text-white">
+      <div className="flex items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3 sm:px-6 dark:border-zinc-800">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-700 text-white" aria-hidden>
             <Bot className="size-5" />
-            <span className="absolute -bottom-0.5 -right-0.5 size-3 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-zinc-950" />
           </div>
-          <div>
-            <h1 className="text-sm font-semibold">Assistente {user?.companyName}</h1>
-            <p className="text-xs text-zinc-500">Responde com dados reais do catálogo</p>
+          <div className="min-w-0">
+            <h1 className="truncate text-sm font-semibold">Assistente {user?.companyName}</h1>
+            <p className="truncate text-xs text-muted">Responde com dados reais do catálogo</p>
           </div>
         </div>
-        {messages.length > 0 && (
-          <Button variant="ghost" size="sm" onClick={() => clear.mutate()} disabled={busy} loading={clear.isPending}>
-            <RotateCcw className="size-4" /> Nova conversa
+        <div className="flex shrink-0 gap-1">
+          {ability.can("read", "PublicChat") && (
+            <Button variant="ghost" size="sm" onClick={() => setSharing(true)}>
+              <Link2 className="size-4" /> <span className="hidden sm:inline">Link para clientes</span>
+              <span className="sm:hidden">Link</span>
+            </Button>
+          )}
+          {chat.messages.length > 0 && (
+            <Button variant="ghost" size="sm" onClick={() => setConfirmingClear(true)} disabled={chat.busy} aria-label="Nova conversa">
+              <RotateCcw className="size-4" /> <span className="hidden sm:inline">Nova conversa</span>
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <ChatThread
+        messages={chat.messages}
+        busy={chat.busy}
+        loading={history.isPending}
+        announcement={chat.announcement}
+        onSend={(text) => void chat.send(text)}
+        onStop={chat.stop}
+        onOpenProduct={setDetail}
+        userName={user?.name}
+        suggestions={STAFF_SUGGESTIONS}
+        emptyTitle="Como posso ajudar?"
+        emptyDescription={`Pergunte sobre produtos, preços e categorias da ${user?.companyName}. É o mesmo assistente que atende os clientes pelo link público.`}
+        initialInput={initialQuestion}
+      />
+
+      <ProductDetailSheet product={detail} onClose={() => setDetail(null)} />
+
+      <Dialog
+        open={confirmingClear}
+        onClose={() => setConfirmingClear(false)}
+        title="Começar uma nova conversa?"
+        description="O histórico desta conversa será apagado, e o assistente não vai lembrar do que foi dito. Essa ação não pode ser desfeita."
+      >
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setConfirmingClear(false)}>
+            Cancelar
           </Button>
-        )}
-      </div>
-
-      {/* Mensagens */}
-      <div className="flex-1 overflow-y-auto" aria-live="polite">
-        <div className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6">
-          {history.isPending ? (
-            <div className="space-y-4">
-              <Skeleton className="ml-auto h-10 w-1/2" />
-              <Skeleton className="h-24 w-3/4" />
-            </div>
-          ) : empty ? (
-            <div className="flex flex-col items-center pt-8 text-center sm:pt-16">
-              <div className="flex size-14 items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-600/10 dark:bg-brand-900/30 dark:text-brand-300">
-                <Bot className="size-7" />
-              </div>
-              <h2 className="mt-4 text-xl font-semibold tracking-tight">Como posso ajudar?</h2>
-              <p className="mt-1 max-w-md text-sm text-zinc-500">
-                Pergunte sobre produtos, preços e categorias da {user?.companyName}. O assistente consulta o catálogo em tempo real.
-              </p>
-              <div className="mt-8 grid w-full max-w-xl gap-2 sm:grid-cols-2">
-                {SUGGESTIONS.map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => void send(s)}
-                    className="rounded-xl bg-white px-4 py-3 text-left text-sm text-zinc-700 ring-1 ring-zinc-200 transition hover:ring-brand-500/50 dark:bg-zinc-900 dark:text-zinc-300 dark:ring-zinc-800"
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            messages.map((m) => (m.role === "user" ? <UserBubble key={m.id} message={m} name={user?.name ?? ""} /> : <AssistantBubble key={m.id} message={m} />))
-          )}
-          <div ref={bottomRef} />
+          <Button variant="danger" loading={clear.isPending} onClick={() => clear.mutate()}>
+            Apagar e recomeçar
+          </Button>
         </div>
-      </div>
+      </Dialog>
 
-      {/* Campo de mensagem */}
-      <div className="border-t border-zinc-200 bg-zinc-50/80 px-4 py-3 backdrop-blur sm:px-6 dark:border-zinc-800 dark:bg-zinc-950/80">
-        <form onSubmit={submit} className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl bg-white p-2 ring-1 ring-zinc-200 focus-within:ring-2 focus-within:ring-brand-500 dark:bg-zinc-900 dark:ring-zinc-800">
-          <textarea
-            ref={inputRef}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={onKeyDown}
-            rows={1}
-            maxLength={2000}
-            placeholder="Pergunte sobre os produtos..."
-            aria-label="Mensagem"
-            className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-zinc-400 [field-sizing:content]"
-            autoFocus
-          />
-          {busy ? (
-            <Button type="button" size="icon" variant="secondary" onClick={() => abortRef.current?.abort()} aria-label="Parar resposta">
-              <Square className="size-3.5 fill-current" />
+      <ShareDialog open={sharing} onClose={() => setSharing(false)} canToggle={ability.can("update", "PublicChat")} />
+    </div>
+  );
+}
+
+/** Link público do chat: qualquer cliente da empresa conversa com o assistente, sem login. */
+function ShareDialog({ open, onClose, canToggle }: { open: boolean; onClose: () => void; canToggle: boolean }) {
+  const queryClient = useQueryClient();
+  const [copied, setCopied] = useState(false);
+  const company = useQuery({ queryKey: ["company"], queryFn: api.company, enabled: open });
+  const settings = company.data?.data;
+  const url = settings?.slug ? `${window.location.origin}/c/${settings.slug}` : "";
+
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) => api.setPublicChat(enabled),
+    onSuccess: ({ data }) => {
+      queryClient.setQueryData(["company"], { data });
+      toast.success(data.publicChatEnabled ? "Chat público ligado" : "Chat público desligado: o link deixou de funcionar");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const copy = async () => {
+    await navigator.clipboard.writeText(url);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} title="Link para clientes" description="Quem tiver o link conversa com o assistente sobre o catálogo, sem precisar de conta.">
+      {!settings ? (
+        <div className="h-24 animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-800" />
+      ) : (
+        <div className="space-y-4">
+          <div className={cn("flex items-center gap-2", !settings.publicChatEnabled && "opacity-50")}>
+            <input
+              readOnly
+              value={url}
+              aria-label="Link do chat público"
+              onFocus={(e) => e.currentTarget.select()}
+              className="h-10 min-w-0 flex-1 rounded-lg bg-zinc-50 px-3 text-sm ring-1 ring-inset ring-zinc-200 dark:bg-zinc-950 dark:ring-zinc-800"
+            />
+            <Button variant="secondary" onClick={copy} disabled={!settings.publicChatEnabled}>
+              {copied ? <Check className="size-4" /> : <Copy className="size-4" />} {copied ? "Copiado" : "Copiar"}
             </Button>
-          ) : (
-            <Button type="submit" size="icon" disabled={!input.trim()} aria-label="Enviar">
-              <ArrowUp className="size-4" />
-            </Button>
+          </div>
+          {settings.publicChatEnabled && (
+            <a href={url} target="_blank" rel="noreferrer" className="inline-block text-sm font-medium text-brand-700 underline underline-offset-4 hover:text-brand-800 dark:text-brand-300">
+              Abrir como cliente
+            </a>
           )}
-        </form>
-        <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-zinc-400">Enter envia · Shift+Enter quebra linha</p>
-      </div>
-    </div>
-  );
-}
-
-function UserBubble({ message, name }: { message: ChatMessage; name: string }) {
-  return (
-    <div className="flex animate-slide-up justify-end gap-3">
-      <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-brand-700 px-4 py-2.5 text-sm text-white shadow-sm dark:bg-brand-600">
-        {message.content}
-      </div>
-      <div className="hidden size-8 shrink-0 items-center justify-center rounded-full bg-zinc-200 text-[11px] font-semibold text-zinc-700 sm:flex dark:bg-zinc-800 dark:text-zinc-200">
-        {initials(name)}
-      </div>
-    </div>
-  );
-}
-
-function AssistantBubble({ message }: { message: ChatMessage }) {
-  const thinking = message.status === "streaming" && !message.content;
-  return (
-    <div className="flex animate-slide-up gap-3">
-      <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-700 text-white">
-        <Bot className="size-4" />
-      </div>
-      <div className="min-w-0 max-w-[85%] flex-1 space-y-3">
-        {message.toolCalls && message.toolCalls.length > 0 && <ToolActivity calls={message.toolCalls} active={message.status === "streaming"} />}
-
-        {thinking ? (
-          !message.toolCalls?.length && (
-            <div className="inline-flex items-center gap-1 rounded-2xl bg-white px-4 py-3 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
-              {[0, 150, 300].map((d) => (
-                <span key={d} className="size-1.5 animate-bounce rounded-full bg-zinc-400" style={{ animationDelay: `${d}ms` }} />
-              ))}
+          <div className="flex items-start justify-between gap-4 rounded-xl bg-zinc-50 p-4 dark:bg-zinc-950/60">
+            <div>
+              <p className="text-sm font-medium">{settings.publicChatEnabled ? "Chat público ligado" : "Chat público desligado"}</p>
+              <p className="mt-0.5 text-xs text-muted">
+                {canToggle
+                  ? "Desligado, o link responde que o chat não está disponível. Cada visitante tem um limite de mensagens por minuto."
+                  : "Só o proprietário pode ligar ou desligar o link."}
+              </p>
             </div>
-          )
-        ) : (
-          <div
-            className={cn(
-              "rounded-2xl rounded-tl-md bg-white px-4 py-3 text-sm ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800",
-              message.status === "error" && "bg-red-50 text-red-700 ring-red-200 dark:bg-red-950/30 dark:text-red-300 dark:ring-red-900",
+            {canToggle && (
+              <Switch checked={settings.publicChatEnabled} disabled={toggle.isPending} onChange={(v) => toggle.mutate(v)} label="Chat público" />
             )}
-          >
-            <Markdown text={message.content} />
-            {message.status === "streaming" && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-brand-500 align-middle" />}
           </div>
-        )}
-
-        {message.products.length > 0 && (
-          <div className="grid gap-2 sm:grid-cols-2">
-            {message.products.map((p) => (
-              <ProductMini key={p.id} product={p} />
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
+        </div>
+      )}
+    </Dialog>
   );
 }
 
-function ToolActivity({ calls, active }: { calls: ToolCall[]; active: boolean }) {
+function Switch({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {calls.map((call, i) => {
-        const running = active && i === calls.length - 1;
-        const query = (call.input as { query?: string })?.query;
-        return (
-          <span key={i} className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-1 text-xs text-zinc-600 dark:bg-zinc-800/80 dark:text-zinc-400">
-            {running ? <Loader2 className="size-3 animate-spin" /> : <Database className="size-3" />}
-            {TOOL_LABELS[call.name] ?? call.name}
-            {query && <span className="font-medium text-zinc-800 dark:text-zinc-200">“{query}”</span>}
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
-function ProductMini({ product }: { product: Product }) {
-  return (
-    <div className="flex items-center gap-3 rounded-xl bg-white p-2 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
-      <ProductImage src={product.imageUrl} name={product.name} category={product.category} className="size-12 shrink-0 rounded-lg" />
-      <div className="min-w-0">
-        <p className="truncate text-sm font-medium">{product.name}</p>
-        <p className="text-xs text-zinc-500">
-          {product.category} · <span className="font-medium text-zinc-800 tabular-nums dark:text-zinc-200">{formatBRL(product.priceCents)}</span>
-        </p>
-      </div>
-    </div>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cn("relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60", checked ? "bg-brand-700" : "bg-zinc-300 dark:bg-zinc-700")}
+    >
+      <span className={cn("inline-block size-5 rounded-full bg-white shadow transition-transform", checked ? "translate-x-5.5" : "translate-x-0.5")} />
+    </button>
   );
 }

@@ -1,9 +1,12 @@
 import { z } from "zod";
+import { PRODUCT_SORT_KEYS } from "./product.repository.js";
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, NAME_MAX_LENGTH, NAME_MIN_LENGTH, PRODUCT_CATEGORY_MAX_LENGTH, PRODUCT_DESCRIPTION_MAX_LENGTH, PRODUCT_IMAGE_URL_MAX_LENGTH, PRODUCT_PRICE_MAX_CENTS, SEARCH_QUERY_MAX_LENGTH } from "../../shared/constants.js";
+import { formatBRL, formatInteger } from "../../shared/text.js";
 
 const imageUrl = z
-  .string()
+  .string({ error: "A imagem precisa ser uma URL" })
   .trim()
-  .max(500)
+  .max(PRODUCT_IMAGE_URL_MAX_LENGTH, `A URL da imagem pode ter no máximo ${PRODUCT_IMAGE_URL_MAX_LENGTH} caracteres`)
   .refine((u) => u === "" || /^https?:\/\/\S+$/i.test(u), "A imagem precisa ser uma URL http(s)")
   .nullable();
 
@@ -13,10 +16,22 @@ const imageUrl = z
  * em campos não enviados (ex.: um PATCH só de preço apagaria a descrição).
  */
 const productFields = z.object({
-  name: z.string().trim().min(2).max(120),
-  description: z.string().trim().max(2000),
-  priceCents: z.number().int("Preço em centavos (inteiro)").min(0).max(100_000_000),
-  category: z.string().trim().min(1).max(60),
+  name: z
+    .string({ error: "Informe o nome" })
+    .trim()
+    .min(NAME_MIN_LENGTH, `O nome precisa ter ao menos ${NAME_MIN_LENGTH} caracteres`)
+    .max(NAME_MAX_LENGTH, `O nome pode ter no máximo ${NAME_MAX_LENGTH} caracteres`),
+  description: z.string({ error: "A descrição precisa ser um texto" }).trim().max(PRODUCT_DESCRIPTION_MAX_LENGTH, `A descrição pode ter no máximo ${formatInteger(PRODUCT_DESCRIPTION_MAX_LENGTH)} caracteres`),
+  priceCents: z
+    .number({ error: "Informe o preço" })
+    .int("O preço precisa ser em centavos (número inteiro)")
+    .min(0, "O preço não pode ser negativo")
+    .max(PRODUCT_PRICE_MAX_CENTS, `O preço pode ser no máximo ${formatBRL(PRODUCT_PRICE_MAX_CENTS)}`),
+  category: z
+    .string({ error: "Informe a categoria" })
+    .trim()
+    .min(1, "Informe a categoria")
+    .max(PRODUCT_CATEGORY_MAX_LENGTH, `A categoria pode ter no máximo ${PRODUCT_CATEGORY_MAX_LENGTH} caracteres`),
   imageUrl,
 });
 
@@ -35,10 +50,11 @@ export const updateProductSchema = productFields
   .transform((data) => (data.imageUrl === undefined ? data : { ...data, imageUrl: emptyToNull(data.imageUrl) }));
 
 export const listProductsQuerySchema = z.object({
-  search: z.string().trim().max(100).optional(),
-  category: z.string().trim().max(60).optional(),
+  search: z.string().trim().max(SEARCH_QUERY_MAX_LENGTH).optional(),
+  category: z.string().trim().max(PRODUCT_CATEGORY_MAX_LENGTH).optional(),
   page: z.coerce.number().int().min(1).default(1),
-  pageSize: z.coerce.number().int().min(1).max(100).default(50),
+  pageSize: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
+  sort: z.enum(PRODUCT_SORT_KEYS, { error: "Ordenação inválida" }).default("recent"),
 });
 
 export type CreateProductInput = z.infer<typeof createProductSchema>;

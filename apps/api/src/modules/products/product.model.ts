@@ -1,5 +1,6 @@
 import { Schema, model, type InferSchemaType, type HydratedDocument } from "mongoose";
 import { tenantGuardPlugin } from "../../db/tenantGuard.js";
+import { NAME_MAX_LENGTH, PRODUCT_CATEGORY_MAX_LENGTH, PRODUCT_DESCRIPTION_MAX_LENGTH } from "../../shared/constants.js";
 
 /**
  * Produto: dado multi-tenant. Toda query PRECISA ter companyId (garantido pelo tenantGuard).
@@ -13,10 +14,10 @@ import { tenantGuardPlugin } from "../../db/tenantGuard.js";
 const productSchema = new Schema(
   {
     companyId: { type: Schema.Types.ObjectId, ref: "Company", required: true },
-    name: { type: String, required: true, trim: true, maxlength: 120 },
-    description: { type: String, trim: true, maxlength: 2000, default: "" },
+    name: { type: String, required: true, trim: true, maxlength: NAME_MAX_LENGTH },
+    description: { type: String, trim: true, maxlength: PRODUCT_DESCRIPTION_MAX_LENGTH, default: "" },
     priceCents: { type: Number, required: true, min: 0 },
-    category: { type: String, required: true, trim: true, maxlength: 60 },
+    category: { type: String, required: true, trim: true, maxlength: PRODUCT_CATEGORY_MAX_LENGTH },
     imageUrl: { type: String, trim: true, default: null },
     searchText: { type: String, required: true, select: false },
   },
@@ -26,6 +27,7 @@ const productSchema = new Schema(
 productSchema.index({ companyId: 1, createdAt: -1 });
 productSchema.index({ companyId: 1, category: 1 });
 productSchema.index({ companyId: 1, priceCents: 1 });
+productSchema.index({ companyId: 1, name: 1 }, { collation: { locale: "pt", strength: 1 } }); // ordenação por nome
 
 productSchema.plugin(tenantGuardPlugin);
 

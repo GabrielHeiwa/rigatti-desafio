@@ -2,6 +2,7 @@ import { notFound } from "../../shared/errors.js";
 import type { ProductDoc } from "./product.model.js";
 import { ProductRepository } from "./product.repository.js";
 import type { CreateProductInput, ListProductsQuery, UpdateProductInput } from "./product.schemas.js";
+import { normalizeText } from "../../shared/text.js";
 
 export interface ProductDTO {
   id: string;
@@ -35,11 +36,22 @@ export function toProductDTO(p: ProductDoc): ProductDTO {
 export function productService(companyId: string) {
   const repo = new ProductRepository(companyId);
 
+  /**
+   * "cafes", "CAFÉS" e "Cafés " viram a categoria que já existe ("Cafés"), em vez de criar
+   * quase-duplicatas que dividem o filtro do catálogo e confundem o agente. Categoria nova fica como veio.
+   */
+  async function canonicalCategory(category: string): Promise<string> {
+    const wanted = normalizeText(category);
+    const existing = (await repo.categories()).find((c) => normalizeText(c.category) === wanted);
+    return existing?.category ?? category;
+  }
+
   return {
     async list(q: ListProductsQuery) {
       const { items, total } = await repo.search({
         query: q.search,
         category: q.category,
+        sort: q.sort,
         limit: q.pageSize,
         skip: (q.page - 1) * q.pageSize,
       });
@@ -53,11 +65,13 @@ export function productService(companyId: string) {
     },
 
     async create(input: CreateProductInput) {
-      return toProductDTO(await repo.create({ ...input, imageUrl: input.imageUrl ?? null }));
+      const category = await canonicalCategory(input.category);
+      return toProductDTO(await repo.create({ ...input, category, imageUrl: input.imageUrl ?? null }));
     },
 
     async update(id: string, input: UpdateProductInput) {
-      const product = await repo.update(id, input);
+      const data = input.category === undefined ? input : { ...input, category: await canonicalCategory(input.category) };
+      const product = await repo.update(id, data);
       if (!product) throw notFound("Produto não encontrado");
       return toProductDTO(product);
     },

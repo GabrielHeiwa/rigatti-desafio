@@ -1,9 +1,8 @@
 import type { ProductDTO } from "../products/product.service.js";
 import type { AgentMessage, LlmClient } from "./llm/index.js";
 import { executeTool, toolDefinitions, type ToolContext } from "./tools.js";
+import { MAX_AGENT_ITERATIONS, MAX_CITED_PRODUCTS } from "../../shared/constants.js";
 
-/** Teto de idas e voltas modelo <-> tools por pergunta. Evita loop infinito e custo descontrolado. */
-export const MAX_AGENT_ITERATIONS = 5;
 
 export interface AgentEvents {
   onText?: (delta: string) => void;
@@ -32,7 +31,8 @@ export function buildSystemPrompt(companyName: string): string {
     "Você responde perguntas de clientes sobre o catálogo de produtos desta empresa.",
     "",
     "Regras:",
-    "- Use SEMPRE as ferramentas para consultar o catálogo antes de falar de produtos, preços ou disponibilidade. Nunca invente produto, preço ou característica.",
+    "- Use SEMPRE as ferramentas para consultar o catálogo antes de falar de produtos ou preços. Nunca invente produto, preço ou característica.",
+    "- O catálogo não tem informação de estoque nem de prazo de entrega: não prometa disponibilidade; diga que o cliente pode confirmar com a loja.",
     "- Se a busca não encontrar nada, diga isso com clareza e sugira alternativas que existam no catálogo.",
     "- Você só conhece o catálogo desta empresa. Se perguntarem sobre outras empresas ou concorrentes, diga que não tem essa informação.",
     "- Responda em português do Brasil, de forma curta, simpática e objetiva. Use listas quando citar vários produtos.",
@@ -104,7 +104,7 @@ export async function runAgent({ llm, ctx, history, message, events }: AgentInpu
     const cited = [...products.values()].filter((p) => normalizedReply.includes(p.name.toLowerCase()));
     return {
       reply,
-      products: cited.slice(0, 6),
+      products: cited.slice(0, MAX_CITED_PRODUCTS),
       toolCalls,
       stopReason,
     };

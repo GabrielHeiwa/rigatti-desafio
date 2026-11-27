@@ -4,6 +4,7 @@ import type { ProductDoc } from "../products/product.model.js";
 import { ProductRepository } from "../products/product.repository.js";
 import { toProductDTO, type ProductDTO } from "../products/product.service.js";
 import type { ToolSpec } from "./llm/index.js";
+import { CENTS_PER_REAL, OBJECT_ID_PATTERN, PRODUCT_CATEGORY_MAX_LENGTH, SEARCH_QUERY_MAX_LENGTH, TOOL_MAX_RESULTS } from "../../shared/constants.js";
 
 /**
  * Tools que o agente pode chamar.
@@ -25,17 +26,15 @@ export interface ToolExecution {
   products?: ProductDTO[];
 }
 
-const MAX_RESULTS = 10;
-const OBJECT_ID = /^[a-f\d]{24}$/i;
 
 // Entrada vinda do LLM é tratada como entrada de usuário: validada e limitada.
 // .nullish(): alguns modelos mandam null em vez de omitir o campo opcional.
 const searchInput = z.object({
-  query: z.string().max(100).nullish(),
-  category: z.string().max(60).nullish(),
+  query: z.string().max(SEARCH_QUERY_MAX_LENGTH).nullish(),
+  category: z.string().max(PRODUCT_CATEGORY_MAX_LENGTH).nullish(),
   min_price: z.number().min(0).nullish(),
   max_price: z.number().min(0).nullish(),
-  limit: z.number().int().min(1).max(MAX_RESULTS).nullish(),
+  limit: z.number().int().min(1).max(TOOL_MAX_RESULTS).nullish(),
 });
 const getProductInput = z.object({ product_id: z.string() });
 const emptyInput = z.object({}).passthrough();
@@ -55,7 +54,7 @@ export const toolDefinitions: ToolSpec[] = [
         category: { type: "string", description: "Categoria exata. Use list_categories para ver as existentes." },
         min_price: { type: "number", description: "Preço mínimo em reais. Ex.: 50" },
         max_price: { type: "number", description: "Preço máximo em reais. Ex.: 199.90" },
-        limit: { type: "integer", description: `Máximo de resultados (1-${MAX_RESULTS}, padrão ${MAX_RESULTS})` },
+        limit: { type: "integer", description: `Máximo de resultados (1-${TOOL_MAX_RESULTS}, padrão ${TOOL_MAX_RESULTS})` },
       },
       additionalProperties: false,
     },
@@ -103,16 +102,16 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
       const { items, total } = await repo.search({
         query: input.query ?? undefined,
         category: input.category ?? undefined,
-        minPriceCents: input.min_price != null ? Math.round(input.min_price * 100) : undefined,
-        maxPriceCents: input.max_price != null ? Math.round(input.max_price * 100) : undefined,
-        limit: input.limit ?? MAX_RESULTS,
+        minPriceCents: input.min_price != null ? Math.round(input.min_price * CENTS_PER_REAL) : undefined,
+        maxPriceCents: input.max_price != null ? Math.round(input.max_price * CENTS_PER_REAL) : undefined,
+        limit: input.limit ?? TOOL_MAX_RESULTS,
       });
       return ok({ total, returned: items.length, products: items.map(toToolProduct) }, items.map(toProductDTO));
     }
 
     case "get_product": {
       const parsed = getProductInput.safeParse(rawInput);
-      if (!parsed.success || !OBJECT_ID.test(parsed.data.product_id)) return fail("product_id inválido");
+      if (!parsed.success || !OBJECT_ID_PATTERN.test(parsed.data.product_id)) return fail("product_id inválido");
       const product = await repo.findById(parsed.data.product_id);
       // Produto de outra empresa cai aqui também: para o agente, simplesmente não existe.
       if (!product) return fail("Produto não encontrado no catálogo desta empresa");

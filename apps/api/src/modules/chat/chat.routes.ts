@@ -1,15 +1,18 @@
-import { Router, type Response } from "express";
-import { rateLimit } from "express-rate-limit";
+import { Router } from "express";
 import { z } from "zod";
 import { env } from "../../config/env.js";
+import { authorize } from "../../middlewares/authorize.js";
 import { getCtx } from "../../shared/context.js";
-import { AppError } from "../../shared/errors.js";
-import { logger } from "../../shared/logger.js";
+import { createRateLimiter, minutesLabel } from "../../shared/rateLimit.js";
 import { parse } from "../../shared/validation.js";
 import { chatService } from "./chat.service.js";
+import { replyWithAgent } from "./respond.js";
 import type { LlmClient } from "./llm/index.js";
+import { AUDIT_CHAT_PREVIEW_LENGTH, CHAT_MESSAGE_MAX_LENGTH } from "../../shared/constants.js";
+import { audit } from "../audit/audit.service.js";
+import { transaction } from "../../db/transaction.js";
 
-const chatSchema = z.object({ message: z.string().trim().min(1, "Mensagem vazia").max(2000) });
+const chatSchema = z.object({ message: z.string().trim().min(1, "Mensagem vazia").max(CHAT_MESSAGE_MAX_LENGTH) });
 
 /**
  * POST /chat
@@ -23,16 +26,14 @@ const chatSchema = z.object({ message: z.string().trim().min(1, "Mensagem vazia"
 export function chatRoutes(llm: LlmClient | null): Router {
   const router = Router();
   const service = chatService(llm);
+  router.use(authorize("use", "Chat"));
 
   // Cada pergunta custa dinheiro (tokens). Limite por USUÁRIO, não por IP.
-  const chatLimiter = rateLimit({
-    windowMs: 60_000,
-    limit: 20,
-    standardHeaders: "draft-8",
-    legacyHeaders: false,
+  const chatLimiter = createRateLimiter({
+    max: env.CHAT_RATE_LIMIT_MAX,
+    windowMin: env.CHAT_RATE_LIMIT_WINDOW_MIN,
     keyGenerator: (req) => getCtx(req).userId,
-    skip: () => env.NODE_ENV === "test",
-    message: { error: { code: "RATE_LIMITED", message: "Muitas mensagens. Aguarde um minuto." } },
+    message: `Muitas mensagens. Aguarde ${minutesLabel(env.CHAT_RATE_LIMIT_WINDOW_MIN)}.`,
   });
 
   router.get("/history", async (req, res) => {
@@ -40,7 +41,10 @@ export function chatRoutes(llm: LlmClient | null): Router {
   });
 
   router.delete("/history", async (req, res) => {
-    await service.clear(getCtx(req));
+    await transaction(async () => {
+      await service.clear(getCtx(req));
+      await audit(req, { action: "chat.clear" });
+    });
     res.status(204).end();
   });
 
@@ -48,41 +52,12 @@ export function chatRoutes(llm: LlmClient | null): Router {
     const ctx = getCtx(req);
     const { message } = parse(chatSchema, req.body);
     service.ensureAvailable(); // 503 antes de abrir o stream
+    // Guarda só o começo da pergunta (a resposta do modelo não vai para o log). Fora de transação:
+    // a chamada ao LLM é longa e não pode ser repetida; o log é gravado antes, e se falhar a pergunta não sai
+    await audit(req, { action: "chat.message", metadata: { preview: message.slice(0, AUDIT_CHAT_PREVIEW_LENGTH), length: message.length } });
 
-    const wantsStream = req.query.stream === "true" || req.headers.accept?.includes("text/event-stream");
-    if (!wantsStream) {
-      const result = await service.send(ctx, message);
-      res.json({ data: { reply: result.reply, products: result.products, toolCalls: result.toolCalls } });
-      return;
-    }
-
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no", // desliga buffer em proxy nginx
-    });
-    res.flushHeaders();
-
-    try {
-      const result = await service.send(ctx, message, {
-        onText: (delta) => sendEvent(res, "text", { delta }),
-        onToolCall: (call) => sendEvent(res, "tool_call", call),
-      });
-      sendEvent(res, "done", { reply: result.reply, products: result.products, toolCalls: result.toolCalls });
-    } catch (err) {
-      logger.error({ err }, "Falha no chat (stream)");
-      const message = err instanceof AppError ? err.message : "Não foi possível responder agora. Tente novamente.";
-      sendEvent(res, "error", { message });
-    } finally {
-      res.end();
-    }
+    await replyWithAgent(req, res, (events) => service.send(ctx, message, events));
   });
 
   return router;
-}
-
-function sendEvent(res: Response, event: string, data: unknown): void {
-  if (res.writableEnded || res.destroyed) return; // cliente fechou a aba
-  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }

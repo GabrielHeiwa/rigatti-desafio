@@ -1,8 +1,10 @@
 import type { Request } from "express";
+import type { AppAbility } from "./abilities.js";
 import { unauthorized } from "./errors.js";
 
-export type Role = "admin" | "user";
-export const ROLES = ["admin", "user"] as const;
+/** owner = proprietário (dono da empresa, pode tudo); admin = gerencia catálogo e equipe; user = consulta e chat */
+export const ROLES = ["owner", "admin", "user"] as const;
+export type Role = (typeof ROLES)[number];
 
 /** Claims que vão dentro do JWT. Mínimo necessário, sem dados pessoais. */
 export interface TokenPayload {
@@ -19,7 +21,12 @@ export interface RequestContext {
   userId: string;
   companyId: string;
   companyName: string;
+  /** Nome e email no momento da requisição: vão como "foto" nos logs de auditoria */
+  userName: string;
+  userEmail: string;
   role: Role;
+  /** O que este usuário pode fazer (CASL), derivado da role. Ver shared/abilities.ts */
+  ability: AppAbility;
 }
 
 declare global {

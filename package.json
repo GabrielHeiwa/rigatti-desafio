@@ -5,19 +5,21 @@
   "description": "Mini SaaS multi-tenant com agente de IA que consulta o catálogo de produtos de cada empresa",
   "workspaces": [
     "apps/api",
-    "apps/web"
+    "apps/web",
+    "e2e"
   ],
   "scripts": {
     "dev": "concurrently -n api,web -c blue,magenta \"npm run dev -w apps/api\" \"npm run dev -w apps/web\"",
     "seed": "npm run seed -w apps/api",
     "test": "npm run test -w apps/api",
     "typecheck": "npm run typecheck -w apps/api && npm run typecheck -w apps/web",
-    "build": "npm run build -w apps/api && npm run build -w apps/web"
+    "build": "npm run build -w apps/api && npm run build -w apps/web",
+    "test:e2e": "npm run test -w e2e"
   },
   "devDependencies": {
     "concurrently": "^9.2.5"
   },
   "engines": {
-    "node": ">=20"
+    "node": "^20.19.0 || >=22.12.0"
   }
 }

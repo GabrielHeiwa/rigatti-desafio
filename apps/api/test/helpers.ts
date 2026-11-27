@@ -1,16 +1,21 @@
-import { MongoMemoryServer } from "mongodb-memory-server";
+import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach } from "vitest";
 import { createApp } from "../src/app.js";
-import { runSeed, SEED_PASSWORD } from "../src/db/seed.js";
+import { env } from "../src/config/env.js";
+import { runSeed } from "../src/db/seed.js";
 import type { LlmClient, LlmTurn, LlmTurnRequest, ToolCallRequest } from "../src/modules/chat/llm/index.js";
+import type { FileStorage, StoredFileInput } from "../src/shared/storage/index.js";
 
-/** Sobe um Mongo em memória para o arquivo de teste e roda o seed antes de cada teste. */
+/**
+ * Sobe um Mongo em memória para o arquivo de teste (replica set de um nó, como no Docker:
+ * é o que permite transações) e roda o seed antes de cada teste.
+ */
 export function useTestDatabase() {
-  let mongo: MongoMemoryServer;
+  let mongo: MongoMemoryReplSet;
   beforeAll(async () => {
-    mongo = await MongoMemoryServer.create();
+    mongo = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: "wiredTiger" } });
     await mongoose.connect(mongo.getUri());
   });
   beforeEach(async () => {
@@ -22,7 +27,7 @@ export function useTestDatabase() {
   });
 }
 
-export async function login(app: Parameters<typeof request>[0], email: string, password = SEED_PASSWORD) {
+export async function login(app: Parameters<typeof request>[0], email: string, password = env.SEED_PASSWORD) {
   const res = await request(app).post("/auth/login").send({ email, password });
   if (res.status !== 200) throw new Error(`login falhou para ${email}: ${res.status} ${JSON.stringify(res.body)}`);
   return res.body.token as string;
@@ -65,4 +70,19 @@ export function toolResultsOf(req: LlmTurnRequest): { id: string; content: strin
   return results;
 }
 
-export const appWithoutLlm = () => createApp({ llm: null });
+/** Storage falso: guarda em memória, sem disco nem rede. Substitui o LocalDiskStorage nos testes. */
+export class InMemoryStorage implements FileStorage {
+  readonly files = new Map<string, StoredFileInput>();
+  async init() {}
+  async save(file: StoredFileInput) {
+    this.files.set(file.key, file);
+    return { key: file.key, url: `memory://${file.key}` };
+  }
+  async delete(key: string) {
+    this.files.delete(key);
+  }
+}
+
+/** App de teste com dependências falsas (LLM roteirizado ou nenhum, storage em memória). */
+export const buildTestApp = (llm: LlmClient | null = null, storage: FileStorage = new InMemoryStorage()) => createApp({ llm, storage });
+export const appWithoutLlm = () => buildTestApp();

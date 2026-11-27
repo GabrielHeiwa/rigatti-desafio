@@ -5,6 +5,7 @@ import { ZodError } from "zod";
 import { TenantGuardError } from "../db/tenantGuard.js";
 import { AppError } from "../shared/errors.js";
 import { logger } from "../shared/logger.js";
+import { BYTES_PER_MB, MONGO_DUPLICATE_KEY_ERROR, UPLOAD_MAX_BYTES } from "../shared/constants.js";
 
 export const notFoundHandler: RequestHandler = (_req, res) => {
   res.status(404).json({ error: { code: "NOT_FOUND", message: "Rota não encontrada" } });
@@ -38,7 +39,7 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   }
 
   if (err instanceof multer.MulterError) {
-    const message = err.code === "LIMIT_FILE_SIZE" ? "Imagem maior que 2 MB" : "Upload inválido";
+    const message = err.code === "LIMIT_FILE_SIZE" ? `Imagem maior que ${UPLOAD_MAX_BYTES / BYTES_PER_MB} MB` : "Upload inválido";
     res.status(400).json({ error: { code: "BAD_UPLOAD", message } });
     return;
   }
@@ -64,5 +65,5 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
 };
 
 function isDuplicateKeyError(err: unknown): boolean {
-  return typeof err === "object" && err !== null && "code" in err && (err as { code: unknown }).code === 11000;
+  return typeof err === "object" && err !== null && "code" in err && (err as { code: unknown }).code === MONGO_DUPLICATE_KEY_ERROR;
 }

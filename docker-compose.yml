@@ -4,15 +4,25 @@
 services:
   mongo:
     image: mongo:7
+    # Replica set de um nó só: é o que habilita TRANSAÇÕES no MongoDB (ação + log de auditoria
+    # gravados juntos ou nenhum dos dois). Não traz redundância, só o recurso.
+    command: ["--replSet", "rs0", "--bind_ip_all"]
     ports:
       - "27017:27017"
     volumes:
       - mongo-data:/data/db
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      # Na 1ª subida inicia o replica set; só fica "healthy" quando o nó já é PRIMARY (aceita escrita)
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { quit(rs.status().myState === 1 ? 0 : 1) } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }); quit(1) }"
       interval: 5s
       timeout: 5s
-      retries: 12
+      retries: 20
+      start_period: 5s
 
   api:
     build:
@@ -24,13 +34,15 @@ services:
       - path: .env
         required: false
     environment:
-      MONGO_URI: mongodb://mongo:27017/rigatti
+      MONGO_URI: mongodb://mongo:27017/rigatti?replicaSet=rs0
       PORT: "3333"
       # Valor de demonstração para o compose subir sem .env. Em produção vem de um secret manager.
       JWT_SECRET: ${JWT_SECRET:-segredo-de-demonstracao-docker-compose-troque-em-producao}
       CORS_ORIGIN: http://localhost:5173
       PUBLIC_URL: http://localhost:3333
+      UPLOAD_DIR: uploads
     volumes:
+      # Imagens enviadas sobrevivem a recriar o container
       - uploads:/app/apps/api/uploads
     depends_on:
       mongo:

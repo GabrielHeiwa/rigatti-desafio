@@ -10,41 +10,54 @@ import { resolveTenant } from "./middlewares/resolveTenant.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
 import { chatRoutes } from "./modules/chat/chat.routes.js";
 import type { LlmClient } from "./modules/chat/llm/index.js";
-import { productRoutes, UPLOAD_DIR } from "./modules/products/product.routes.js";
+import { productRoutes } from "./modules/products/product.routes.js";
 import { usersRoutes } from "./modules/users/users.routes.js";
+import { auditRoutes } from "./modules/audit/audit.routes.js";
+import { companyRoutes } from "./modules/companies/company.routes.js";
+import { publicRoutes } from "./modules/public/public.routes.js";
 import { logger } from "./shared/logger.js";
+import { type FileStorage, LocalDiskStorage } from "./shared/storage/index.js";
 
 export interface AppDeps {
   /** null = sem chave de API; o chat responde 503 e o resto funciona. */
   llm: LlmClient | null;
+  /** Onde os uploads são gravados. */
+  storage: FileStorage;
 }
 
 /**
  * Monta o app sem abrir porta nem conectar no banco. Dependências entram por parâmetro
- * (o LLM, principalmente), então os testes sobem o app com um LLM falso.
+ * (o LLM e o storage), então os testes sobem o app com um LLM falso e storage em memória.
  */
-export function createApp({ llm }: AppDeps) {
+export function createApp({ llm, storage }: AppDeps) {
   const app = express();
 
   app.disable("x-powered-by");
   app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } })); // imagens servidas para o front
-  app.use(cors({ origin: env.CORS_ORIGIN.split(",").map((o) => o.trim()) }));
-  app.use(express.json({ limit: "100kb" }));
+  // credentials: o navegador manda o cookie do refresh token para /auth/refresh e /auth/logout
+  app.use(cors({ origin: env.CORS_ORIGIN.split(",").map((o) => o.trim()), credentials: true }));
+  app.use(express.json({ limit: env.JSON_BODY_LIMIT }));
   if (env.NODE_ENV !== "test") app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === "/health" } }));
 
   app.get("/health", (_req, res) => {
     res.json({ status: "ok", db: mongoose.connection.readyState === 1 ? "up" : "down", llm: llm ? "configured" : "missing" });
   });
-  app.use("/uploads", express.static(UPLOAD_DIR, { maxAge: "7d", fallthrough: false }));
+  // Arquivos em disco precisam ser servidos pela própria API. Um object storage (S3) serviria direto.
+  if (storage instanceof LocalDiskStorage) {
+    app.use("/uploads", express.static(storage.rootDir, { maxAge: "7d", fallthrough: false }));
+  }
 
   // Rotas públicas
   app.use("/auth", authRoutes());
+  app.use("/public", publicRoutes(llm)); // chat público de cada empresa (/c/<slug> no front)
 
   // Rotas protegidas: autentica (JWT) -> resolve o tenant (req.ctx) -> rota
   const protectedRoutes = Router();
   protectedRoutes.use(authenticate, resolveTenant);
-  protectedRoutes.use("/products", productRoutes());
+  protectedRoutes.use("/products", productRoutes(storage));
   protectedRoutes.use("/users", usersRoutes());
+  protectedRoutes.use("/audit-logs", auditRoutes());
+  protectedRoutes.use("/company", companyRoutes());
   protectedRoutes.use("/chat", chatRoutes(llm));
   app.use(protectedRoutes);
 

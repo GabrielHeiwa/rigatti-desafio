@@ -1,9 +1,24 @@
 import { Types, type QueryFilter } from "mongoose";
 import { escapeRegex, normalizeText } from "../../shared/text.js";
 import { ProductModel, type Product, type ProductDoc } from "./product.model.js";
+import { DEFAULT_PAGE_SIZE, SEARCH_MAX_TERMS } from "../../shared/constants.js";
+
+/** Ordenações da listagem. O _id no fim desempata: a paginação não repete nem pula produto. */
+export const PRODUCT_SORTS = {
+  recent: { createdAt: -1, _id: -1 },
+  name: { name: 1, _id: 1 },
+  "price-asc": { priceCents: 1, _id: 1 },
+  "price-desc": { priceCents: -1, _id: -1 },
+} as const;
+export type ProductSort = keyof typeof PRODUCT_SORTS;
+export const PRODUCT_SORT_KEYS = Object.keys(PRODUCT_SORTS) as [ProductSort, ...ProductSort[]];
+
+/** Ordem alfabética do português: ignora acento e maiúscula ("Café" junto de "cafe") */
+const PT_COLLATION = { locale: "pt", strength: 1 } as const;
 
 export interface ProductSearch {
   query?: string;
+  sort?: ProductSort;
   category?: string;
   minPriceCents?: number;
   maxPriceCents?: number;
@@ -35,9 +50,10 @@ export class ProductRepository {
     const filter = this.scoped(this.buildSearchFilter(params));
     const [items, total] = await Promise.all([
       ProductModel.find(filter)
-        .sort({ createdAt: -1 })
+        .sort(PRODUCT_SORTS[params.sort ?? "recent"])
+        .collation(PT_COLLATION)
         .skip(params.skip ?? 0)
-        .limit(params.limit ?? 50),
+        .limit(params.limit ?? DEFAULT_PAGE_SIZE),
       ProductModel.countDocuments(filter),
     ]);
     return { items, total };
@@ -82,7 +98,7 @@ export class ProductRepository {
 
     // Cada palavra precisa aparecer (AND) e casar com o INÍCIO de uma palavra:
     // "fone" acha "Fone Bluetooth", mas não "microfone"; "camiseta azul" não traz toda camiseta.
-    const terms = normalizeText(params.query ?? "").split(/\s+/).filter(Boolean).slice(0, 8);
+    const terms = normalizeText(params.query ?? "").split(/\s+/).filter(Boolean).slice(0, SEARCH_MAX_TERMS);
     if (terms.length > 0) {
       filter.$and = terms.map((t) => ({ searchText: { $regex: `(?:^|[^a-z0-9])${escapeRegex(t)}` } }));
     }

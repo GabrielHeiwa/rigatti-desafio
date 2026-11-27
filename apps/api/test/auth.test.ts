@@ -8,7 +8,7 @@ describe("autenticação e permissões", () => {
   useTestDatabase();
   const app = appWithoutLlm();
 
-  it("registro cria empresa nova com o usuário como admin, isolada das demais", async () => {
+  it("registro cria empresa nova com o usuário como proprietário, isolada das demais", async () => {
     const res = await request(app).post("/auth/register").send({
       companyName: "Nova Loja",
       name: "Maria",
@@ -16,7 +16,8 @@ describe("autenticação e permissões", () => {
       password: "senhaforte1",
     });
     expect(res.status).toBe(201);
-    expect(res.body.user.role).toBe("admin");
+    expect(res.body.user.role).toBe("owner");
+    expect(res.body.user.permissions).toEqual(expect.arrayContaining([expect.objectContaining({ action: "read", subject: "AuditLog" })]));
     expect(res.body.user.companyName).toBe("Nova Loja");
 
     const products = await request(app).get("/products").set(auth(res.body.token));

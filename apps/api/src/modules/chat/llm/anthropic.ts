@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { AgentMessage, LlmClient, LlmTurn, LlmTurnRequest, StopReason } from "./types.js";
+import type { AgentMessage, LlmClient, LlmClientOptions, LlmTurn, LlmTurnRequest, StopReason } from "./types.js";
+import { ANTHROPIC_MAX_TOKENS } from "../../../shared/constants.js";
 
 /**
  * Adaptador Anthropic (Claude, Messages API com streaming + tool use).
@@ -12,14 +13,15 @@ export class AnthropicLlmClient implements LlmClient {
   constructor(
     apiKey: string,
     readonly model: string,
+    { timeoutMs, maxRetries }: LlmClientOptions,
   ) {
-    this.client = new Anthropic({ apiKey, maxRetries: 2, timeout: 60_000 });
+    this.client = new Anthropic({ apiKey, maxRetries, timeout: timeoutMs });
   }
 
   async createTurn(request: LlmTurnRequest, onText: (delta: string) => void): Promise<LlmTurn> {
     const stream = this.client.messages.stream({
       model: this.model,
-      max_tokens: 16_000,
+      max_tokens: ANTHROPIC_MAX_TOKENS,
       system: request.system,
       messages: toAnthropicMessages(request.messages),
       tools: request.tools.map((t) => ({

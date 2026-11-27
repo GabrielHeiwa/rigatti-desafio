@@ -7,11 +7,8 @@ import { runAgent, type AgentEvents } from "./agent.js";
 import { ConversationModel } from "./conversation.model.js";
 import { requiredKeyName, type AgentMessage, type LlmClient } from "./llm/index.js";
 import { env } from "../../config/env.js";
+import { CHAT_HISTORY_WINDOW, CHAT_STORED_MESSAGES_LIMIT } from "../../shared/constants.js";
 
-/** Quantos turnos anteriores vão de contexto para o modelo (controle de custo/latência). */
-const HISTORY_WINDOW = 20;
-/** Quantas mensagens ficam guardadas por conversa. */
-const STORED_LIMIT = 200;
 
 export function chatService(llm: LlmClient | null) {
   const scope = (ctx: RequestContext) => ({
@@ -44,12 +41,23 @@ export function chatService(llm: LlmClient | null) {
       await ConversationModel.deleteOne(scope(ctx));
     },
 
+    /**
+     * Chat público (/c/<slug>): sem login e sem gravar nada. O contexto vem do navegador do visitante,
+     * já validado e limitado na rota; a empresa vem só do slug, nunca do corpo da requisição.
+     */
+    async sendPublic(company: { id: string; name: string }, message: string, clientHistory: AgentMessage[], events?: AgentEvents) {
+      this.ensureAvailable();
+      const history = clientHistory.slice(-CHAT_HISTORY_WINDOW);
+      while (history[0]?.role === "assistant") history.shift();
+      return runAgent({ llm: llm!, ctx: { companyId: company.id, companyName: company.name }, history, message, events });
+    },
+
     async send(ctx: RequestContext, message: string, events?: AgentEvents) {
       this.ensureAvailable();
 
       const conversation = await ConversationModel.findOne(scope(ctx)).lean();
       const history: AgentMessage[] = (conversation?.messages ?? [])
-        .slice(-HISTORY_WINDOW)
+        .slice(-CHAT_HISTORY_WINDOW)
         .map((m): AgentMessage => ({ role: m.role, content: m.content }));
       // As APIs exigem que a conversa comece com "user"
       while (history[0]?.role === "assistant") history.shift();
@@ -77,7 +85,7 @@ export function chatService(llm: LlmClient | null) {
                   createdAt: new Date(),
                 },
               ],
-              $slice: -STORED_LIMIT,
+              $slice: -CHAT_STORED_MESSAGES_LIMIT,
             },
           },
         },

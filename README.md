@@ -4,7 +4,20 @@ Plataforma onde **empresas cadastram seus produtos** e um **agente de IA respond
 
 - **Backend:** Node.js · Express 5 · MongoDB (Mongoose) · TypeScript · Zod · LLM com tool calling (**OpenAI** por padrão, **Claude** como alternativa, sem mudar o agente)
 - **Frontend:** React 19 · TypeScript · Vite · Tailwind CSS 4 · TanStack Query · React Router
-- **Extras (bônus):** TypeScript no backend, streaming da resposta via SSE, upload de imagem, dark mode, 35 testes automatizados, Docker Compose
+- **Extras (bônus):** TypeScript no backend, streaming da resposta via SSE, upload de imagem, dark mode, 135 testes de API e 19 testes e2e com Playwright, Docker Compose. Além do pedido: **chat público por empresa** (link sem login), papel de **proprietário**, **logs de auditoria** e permissões com CASL compartilhadas entre API e front.
+
+### Requisitos do desafio → onde estão
+
+| Requisito | Onde |
+|---|---|
+| Autenticação JWT com registro, login e roles | `modules/auth` · papéis `owner`, `admin`, `user` ([Decisão 3](#3-autenticação-e-permissões)) |
+| Multi-tenant: toda query filtrada por empresa | `middlewares/resolveTenant.ts` → `ProductRepository(companyId)` → `db/tenantGuard.ts` ([Decisão 1](#1-multi-tenant-isolamento-em-3-camadas)) |
+| CRUD de produtos (nome, descrição, preço, categoria, imagem) | `modules/products` · tela **Produtos** |
+| `POST /chat` com LLM e tool calling consultando o MongoDB pelo `companyId` | `modules/chat` (`agent.ts`, `tools.ts`) ([Decisão 2](#2-agente-de-ia-tool-calling-de-verdade-não-wrapper-de-chat)) |
+| Middleware de permissões | `middlewares/authorize.ts` + `shared/abilities.ts` (CASL) |
+| Seed com 2 empresas e 10+ produtos cada | `npm run seed` · 12 produtos com foto por empresa e 3 contas (proprietário, admin, usuário) |
+| Login/registro, dashboard com CRUD ou visualização, tela de chat | `apps/web/src/pages` |
+| README: setup, decisões e visão de produção | este arquivo |
 
 ---
 
@@ -17,26 +30,33 @@ cp .env.example .env          # opcional: coloque sua OPENAI_API_KEY para o chat
 docker compose up --build
 ```
 
-Abra **http://localhost:5173**. O banco é populado automaticamente na primeira subida.
+Abra **http://localhost:5173**. O banco é populado automaticamente na primeira subida. Usa as portas 5173 (front), 3333 (API) e 27017 (Mongo). O Mongo sobe como **replica set de um nó** (para ter transações) e o próprio healthcheck o inicializa; a API só sobe depois que ele aceita escrita. Depois de atualizar o código, suba com `--build` de novo; para recriar os dados do zero, `docker compose down -v`.
 
-### Opção B: local com Node (20+)
+### Opção B: local com Node (20.19+ ou 22.12+, exigência do Vite 8)
 
 ```bash
 cp .env.example .env          # coloque sua OPENAI_API_KEY
 npm install
-docker compose up -d mongo    # ou um MongoDB local em mongodb://localhost:27017
-npm run seed                  # 2 empresas, 12 produtos cada, admin + user em cada uma
+docker compose up -d mongo    # replica set de um nó; o .env.example já usa ?directConnection=true
+npm run seed                  # 2 empresas, 12 produtos com foto em cada, proprietário + admin + user
 npm run dev                   # API em :3333 e front em :5173
 ```
 
-### Contas de demonstração (senha `senha123`)
+> **Opção B com um `.env` antigo:** a `MONGO_URI` precisa terminar em `?directConnection=true`. O replica set se anuncia como `mongo:27017`, nome que só existe dentro da rede do Docker; sem a opção, a API (rodando fora do Docker) tenta esse nome e falha com `ENOTFOUND mongo`. Um MongoDB local próprio também precisa ser replica set (`mongod --replSet rs0` + `rs.initiate()`), porque as escritas usam transação.
 
-| Empresa | Admin | Usuário |
-|---|---|---|
-| Café Aroma (cafés e acessórios) | `admin@cafearoma.com` | `user@cafearoma.com` |
-| TechNova Eletrônicos | `admin@technova.com` | `user@technova.com` |
+### Contas de demonstração (senha: `BalcaoDemo@2026`)
+
+| Empresa | Proprietário | Admin | Usuário |
+|---|---|---|---|
+| Café Aroma (cafés e acessórios) | `owner@cafearoma.com` | `admin@cafearoma.com` | `user@cafearoma.com` |
+| TechNova Eletrônicos | `owner@technova.com` | `admin@technova.com` | `user@technova.com` |
+
+Entre como **proprietário** para ver a tela **Logs** e como **admin** para ver que o proprietário aparece bloqueado na **Equipe**.
 
 A tela de login tem botões para entrar com cada conta em um clique.
+
+> **Senha do seed (`SEED_PASSWORD`):** a senha das seis contas acima vem da variável de ambiente `SEED_PASSWORD` (mínimo 8 caracteres, a mesma regra do cadastro). Sem ela, o padrão é `BalcaoDemo@2026`, para o projeto subir sem `.env`. O seed só lê a variável na hora em que roda, então trocar a senha só vale depois de um novo seed: `npm run seed` no modo local, ou recriar o volume do Mongo no Docker (`docker compose down -v`), porque lá o seed roda só com o banco vazio (`--if-empty`). A senha não aparece mais em logs. Os testes usam um valor próprio, definido em `test/setup.ts`.
+> Os botões de login rápido do front usam a mesma senha padrão (`DEMO_PASSWORD` em `apps/web/src/lib/constants.ts`). Se você trocar a senha, entre digitando a nova.
 
 > **Agente de IA:** o provedor padrão é a **OpenAI** (`OPENAI_API_KEY`, modelo `gpt-5.4-mini`). Para usar **Claude**, defina `LLM_PROVIDER=anthropic` e `ANTHROPIC_API_KEY` (modelo `claude-opus-5-5`). O modelo pode ser trocado em `LLM_MODEL`.
 > Sem a chave, todo o sistema funciona, exceto o chat, que responde `503` com uma mensagem dizendo o que configurar.
@@ -44,7 +64,11 @@ A tela de login tem botões para entrar com cada conta em um clique.
 ### Testes
 
 ```bash
-npm test        # sobe um MongoDB em memória; não precisa de Docker nem de chave de API
+npm test          # API: sobe um MongoDB em memória; não precisa de Docker nem de chave de API
+
+# e2e (Playwright), com o app rodando (Docker ou npm run dev) em outro terminal:
+npx playwright install chromium   # só na primeira vez
+npm run test:e2e
 ```
 
 ---
@@ -54,6 +78,10 @@ npm test        # sobe um MongoDB em memória; não precisa de Docker nem de cha
 1. Entre como **user do Café Aroma** e pergunte no chat: *"vocês têm fone bluetooth?"*
 2. O agente consulta o catálogo e responde que não tem, embora a TechNova tenha esse produto.
 3. Entre como **user da TechNova** e faça a mesma pergunta: agora ele encontra o **NovaBuds Pro**.
+
+### E como cliente, sem login
+
+Cada empresa tem um link público do assistente: **http://localhost:5173/c/cafe-aroma** e **http://localhost:5173/c/technova-eletronicos**. Abra os dois numa aba anônima e faça a mesma pergunta: cada link só conhece o catálogo da própria empresa. No painel, **Assistente IA → Link para clientes** mostra e copia o link; o proprietário liga e desliga o atendimento ali.
 
 ---
 
@@ -66,22 +94,30 @@ apps/
 │   │   ├── config/env.ts         variáveis de ambiente validadas com Zod (falha na subida)
 │   │   ├── db/
 │   │   │   ├── tenantGuard.ts    plugin Mongoose que bloqueia query sem companyId
+│   │   │   ├── transaction.ts    transaction(fn): ação + log de auditoria juntos, sem repassar `session`
 │   │   │   └── seed.ts
-│   │   ├── middlewares/          authenticate → resolveTenant → requireRole · errorHandler
+│   │   ├── middlewares/          authenticate → resolveTenant → authorize (CASL) · errorHandler
 │   │   ├── modules/
-│   │   │   ├── auth/             registro (empresa + admin) e login
-│   │   │   ├── users/            gestão de equipe (admin)
+│   │   │   ├── auth/             registro (empresa + proprietário), login e sessão (refresh token com rotação)
+│   │   │   ├── users/            gestão de equipe (schemas · service com as regras de proprietário · routes)
+│   │   │   ├── audit/            logs de auditoria (model com TTL · service · rota só do proprietário)
 │   │   │   ├── products/         model · repository · service · schemas · routes
-│   │   │   └── chat/             llm/ (porta + adaptadores OpenAI e Anthropic) · agent (loop) · tools · service · routes (JSON/SSE)
+│   │   │   ├── companies/        empresa: slug do link público e interruptor do chat público
+│   │   │   ├── public/           chat público por empresa (sem login, rate limit por IP e por empresa)
+│   │   │   └── chat/             llm/ (porta + adaptadores OpenAI e Anthropic) · agent (loop) · tools · service · respond (JSON/SSE) · routes
 │   │   ├── shared/               erros, contexto da requisição, validação, logger
+│   │   │   ├── abilities.ts      permissões por papel (CASL), legíveis como frases
+│   │   │   ├── constants.ts      todas as constantes do backend, por seção (limites, upload, agente...)
+│   │   │   └── storage/          porta FileStorage + adaptador em disco (LocalDiskStorage)
 │   │   ├── app.ts                monta o app com dependências injetadas (testável)
-│   │   └── server.ts             conecta no banco, cria o cliente do LLM e sobe a porta
+│   │   └── server.ts             composition root: conecta no banco, cria LLM e storage concretos e sobe a porta
 │   └── test/                     testes de integração (supertest + mongodb-memory-server)
 └── web/                          React + Vite
     └── src/
-        ├── lib/                  api (fetch + SSE), auth, tipos, utilitários
-        ├── components/           UI base, layout, formulários
-        └── pages/                Login · Produtos · Assistente IA · Equipe
+        ├── lib/                  api (fetch + SSE), auth, tipos, utilitários, constants.ts
+        ├── components/           UI base (botão, modal, gaveta), layout, formulários, chat/ (conversa reutilizável)
+        └── pages/                Login · Produtos · Assistente IA · Equipe · Logs · Chat público (/c/:slug)
+e2e/                              testes de ponta a ponta do front (Playwright, desktop e celular)
 ```
 
 ### Fluxo de uma requisição protegida
@@ -90,7 +126,7 @@ apps/
 flowchart LR
     A[Request] --> B[authenticate<br/>valida JWT HS256]
     B --> C[resolveTenant<br/>confere usuário e empresa no banco<br/>monta req.ctx]
-    C --> D[requireRole<br/>admin?]
+    C --> D[authorize<br/>CASL: pode ação X em Y?]
     D --> E[route handler<br/>valida com Zod]
     E --> F[service<br/>regra de negócio]
     F --> G[repository<br/>escopo da empresa]
@@ -101,7 +137,16 @@ flowchart LR
 
 **Por que não criei um `controller.ts` separado:** os handlers são de 2–3 linhas (parse → service → resposta). Um arquivo só para isso seria cerimônia sem ganho. Se crescerem, extrair é trivial.
 
-**Injeção de dependência leve:** `createApp({ llm })` recebe o cliente do LLM por parâmetro. Nos testes entra um LLM roteirizado. Em produção entra o adaptador do provedor configurado. Sem framework de DI: uma função e um parâmetro bastam.
+**Inversão de dependência onde existe troca real:** o app depende de duas interfaces, e só o `server.ts` (composition root) conhece as classes concretas. Sem framework de DI: `createApp({ llm, storage })` recebe as dependências por parâmetro.
+
+| Interface | Implementações | O que a troca permite |
+|---|---|---|
+| `LlmClient` (`modules/chat/llm`) | `OpenAiLlmClient`, `AnthropicLlmClient` · `ScriptedLlm` nos testes | Trocar de provedor pelo `LLM_PROVIDER` sem mudar o agente |
+| `FileStorage` (`shared/storage`) | `LocalDiskStorage` · `InMemoryStorage` nos testes | Ir para S3/MinIO com uma classe nova e uma linha no `server.ts`, sem mexer na rota de upload |
+
+**Onde não criei interface:** o `ProductRepository` é uma classe concreta. O MongoDB é requisito, os testes rodam contra um Mongo de verdade (em memória), e uma `IProductRepository` com uma implementação só seria cerimônia.
+
+**SOLID, na prática:** responsabilidade única nas camadas (route → service → repository); aberto/fechado nos adaptadores (provedor ou storage novo é uma classe nova) e nas permissões (papel novo mexe só no `abilities.ts`); Liskov nas versões falsas dos testes, que substituem as reais sem nenhum `if`; interfaces pequenas (`LlmClient` tem 1 método, `FileStorage` tem 3); e inversão de dependência no `createApp`.
 
 ---
 
@@ -168,39 +213,122 @@ sequenceDiagram
 
 ### 3. Autenticação e permissões
 
-- **Registro cria uma empresa nova + o primeiro usuário como admin** (fluxo natural de SaaS). Usuários `user` entram pelo admin, na tela **Equipe** (`POST /users`).
+- **Três papéis: proprietário, admin e usuário.** O registro cria a empresa com quem se registrou como **proprietário**. As demais pessoas entram pela tela **Equipe**, criadas por um admin ou proprietário.
+
+  | Papel | Produtos | Chat | Equipe | Logs |
+  |---|---|---|---|---|
+  | **Proprietário** | cria, edita, remove | sim (e liga/desliga o link público) | gerencia todos, inclusive outros proprietários | vê |
+  | **Admin** | cria, edita, remove | sim | cria, edita (nome, email, senha, papel) e remove **admins e usuários**; proprietário aparece bloqueado | não vê |
+  | **Usuário** | visualiza | sim | não vê | não vê |
+
+  Regras de negócio da equipe:
+  - **A empresa sempre tem ao menos um proprietário.** Rebaixar ou remover o último responde `409`. Essa regra depende de contar registros, então fica no `users.service`, não no CASL. Ela também resiste a **concorrência**: dois proprietários rebaixando um ao outro no mesmo instante contariam "2" cada um e alterariam documentos diferentes, sem conflito (*write skew*), e a empresa ficaria sem dono. Por isso toda mudança de proprietário também incrementa um mesmo campo na empresa (`ownersVersion`): as duas transações batem nele, o Mongo acusa conflito, o driver repete a segunda, que agora conta "1" e responde `409`. Há teste disparando as duas ao mesmo tempo (e, sem o campo, o teste mostra as duas passando).
+  - **Admin não toca em proprietário e não cria um.** A ability é checada contra o usuário **antes** (posso mexer nele?) e **depois** da alteração (posso deixá-lo com esse papel?). Assim, promover alguém a proprietário exige ser proprietário.
+  - **Ninguém remove a si mesmo nem muda o próprio papel**, para a empresa não ficar trancada para fora por engano. O resto do próprio cadastro pode ser editado.
+  - Remover uma pessoa apaga também o histórico de chat dela. Os logs dela continuam, com nome e email guardados como "foto".
 - **Email único global:** o login é só email + senha, sem "qual empresa?". Com subdomínio por tenant daria para trocar por unicidade `{ companyId, email }`.
+- **Permissões com CASL, em um arquivo só** (`shared/abilities.ts`). As regras se leem como frases, e as rotas declaram a ação que exigem:
+  ```ts
+  can("read", "Product");                         // qualquer pessoa logada
+  can("use", "Chat");
+  if (role === "admin" || role === "owner") {
+    can(["create", "update", "delete"], "Product");
+    can("upload", "ProductImage");
+    can("read", "User");
+  }
+  if (role === "admin") {                         // equipe, menos proprietários
+    can(["create", "update", "delete", "changeRole"], "User", { role: { $in: ["admin", "user"] } });
+  }
+  if (role === "owner") {
+    can("manage", "User");
+    can("read", "AuditLog");                      // logs: só o proprietário
+  }
+  cannot(["delete", "changeRole"], "User", { id: userId }); // ninguém mexe no próprio acesso
+  // na rota:
+  router.post("/", authorize("create", "Product"), handler);
+  ```
+  A ability é montada no `resolveTenant` a partir da role **do banco**. O CASL decide só o que cada papel pode fazer. O isolamento entre empresas continua no repository e no `tenantGuard`, de propósito: com condição de `companyId` no CASL, produto de outra empresa passaria a responder `403` em vez de `404`, e o isolamento teria duas fontes de verdade. A tabela papel × ação está em `test/abilities.test.ts`, que serve de documentação executável.
+- **O front usa as mesmas regras.** O login e o `/auth/me` devolvem `permissions` (as regras do CASL do usuário), e o front monta a mesma ability com `@casl/ability`. Menus, botões e o cadeado na Equipe saem de `ability.can(...)`, sem nenhum `if (role === "admin")` espalhado. Quem garante a permissão continua sendo a API.
+- **Logs de auditoria, visíveis só para o proprietário** (`GET /audit-logs`, tela **Logs**). O backend registra as ações de **todos**, inclusive do proprietário:
+
+  | Grupo | Ações registradas |
+  |---|---|
+  | Acesso | login, **senha errada** (de um email que existe), criação da empresa |
+  | Produtos | criar, editar (só os campos alterados, com **antes → depois**), remover, enviar imagem |
+  | Equipe | adicionar, editar (antes → depois; a senha aparece só como "alterada"), remover |
+  | Assistente | pergunta enviada (só os primeiros 200 caracteres, sem a resposta do modelo), conversa limpa e chat público ligado/desligado |
+
+  Cada registro guarda quem fez (nome, email e papel como "foto"), o alvo, data e IP, sempre com `companyId` e `tenantGuard`. Leituras (listar produtos, abrir o chat) não são registradas: gerariam volume sem valor de auditoria, e incluir uma é uma linha. Não existe rota para alterar ou apagar log. Eles expiram sozinhos depois de `AUDIT_RETENTION_DAYS` (365 dias), por um índice TTL do Mongo. **Ação e log na mesma transação.** Cada ação grava duas coisas, por exemplo "apagar o produto" e "gravar o log". As duas vão numa transação do MongoDB: ou as duas acontecem, ou nenhuma. Se o servidor cair no meio ou o log falhar, o produto continua lá e a pessoa recebe erro (o log é obrigatório, não "melhor esforço"). O mesmo vale para equipe, chat público, limpar conversa, login, logout e registro (empresa + proprietário + log + sessão; não sobra empresa órfã, então a "compensação" manual que existia antes saiu).
+  - **Como:** `transaction(fn)` (`db/transaction.ts`) usa o `AsyncLocalStorage` do Mongoose: toda operação dentro de `fn` entra na transação sozinha, sem repassar `session` por services e repositories.
+  - **O que fica de fora de propósito:** a pergunta ao chat (o log é gravado antes; a chamada ao LLM é longa e não pode ser repetida pelo driver), o upload de imagem (o arquivo em disco não participa de transação) e a senha errada (o erro que vem em seguida desfaria o log).
+  - **Exige replica set:** o MongoDB só tem transação em replica set. O do Docker e o dos testes (`MongoMemoryReplSet`) são um **replica set de um nó**: dá o recurso, não redundância.
+- **Sessão: access token curto + refresh token com rotação.**
+  - O login devolve um **JWT de 15 minutos** no corpo, que o front guarda **só na memória** (nada no `localStorage` para um XSS encontrar), e um **refresh token aleatório de 256 bits** num cookie `httpOnly` (o JavaScript não lê), `SameSite=Strict` (não vai em requisição de outro site) e restrito ao caminho `/auth`. No banco fica só o **hash** do refresh token.
+  - Quando o JWT expira, a API responde `401`; o front chama `POST /auth/refresh` uma vez (várias requisições ao mesmo tempo dividem uma única renovação) e repete a requisição. Ao recarregar a página, a sessão volta pelo mesmo caminho.
+  - **Rotação:** cada refresh token vale uma vez e é trocado por um novo. **Reapresentar um token já trocado é sinal de roubo:** a API derruba todas as renovações daquele login e registra `auth.session_reuse` nos Logs. Exceção: até 30 segundos depois da troca é tratado como duas abas renovando juntas, não como roubo.
+  - **Logout encerra a sessão no servidor** (não só apaga o token no navegador), e **trocar a senha ou remover a pessoa derruba as sessões dela em todos os aparelhos**.
+  - Sem cookie, `/auth/refresh` responde `204` ("não há sessão"), sem erro no console e sem gastar o limite de tentativas.
+  - Front (`:5173`) e API (`:3333`) em `localhost` são o mesmo "site", por isso `SameSite=Strict` funciona. Em domínios diferentes, seria `SameSite=None` + `Secure` ou a API no mesmo domínio. `COOKIE_SECURE=true` em produção.
 - **JWT HS256** com `algorithms` fixo no verify (bloqueia `alg: none`, há teste), payload mínimo (`sub`, `companyId`, `role`) e expiração configurável.
 - **bcrypt** e **tempo constante no login:** quando o email não existe, ainda comparo contra um hash fictício, para não dar para descobrir emails cadastrados medindo o tempo de resposta. Senha errada e email inexistente devolvem a mesma resposta.
-- **Rate limit:** 20 tentativas de login por IP a cada 15 min e 20 mensagens de chat por **usuário** por minuto (cada mensagem custa tokens).
-- **helmet**, CORS restrito à origem do front e limite de 100 kb no body.
+- **Rate limit:** 20 tentativas de login **com senha errada** por IP a cada 15 min (login certo não conta, então trocar entre as contas de demonstração não bloqueia ninguém; o registro, que cria empresas, conta toda requisição) e 20 mensagens de chat por **usuário** por minuto (cada mensagem custa tokens). Os valores vêm de variáveis de ambiente (`AUTH_RATE_LIMIT_*`, `CHAT_RATE_LIMIT_*`, `PUBLIC_CHAT_*`), e o `429` segue o formato de erro da API, em português.
+- **Chat público por empresa** (`/c/<slug>` no front, `/public/companies/:slug` na API), sem login:
+  - **O tenant vem só do slug da URL.** O slug é único e gerado do nome no cadastro (`cafe-aroma`, `cafe-aroma-2`…), e as empresas antigas ganham um na subida da API. As tools do agente continuam presas ao `companyId` dessa empresa: perguntar pela loja vizinha não encontra nada (há teste).
+  - **Dois rate limits:** por IP (cada visitante, `PUBLIC_CHAT_RATE_LIMIT_*`, padrão 10 por minuto) e por empresa, somando todos os visitantes (`PUBLIC_CHAT_COMPANY_LIMIT_*`, padrão 300 por hora). O segundo é o teto de custo do LLM: um link vazado não vira uma conta sem limite.
+  - **Nada do visitante é gravado.** A conversa fica no `sessionStorage` do navegador dele, e o contexto vai na requisição, validado: no máximo 10 mensagens, só `user` e `assistant` (um `system` injetado é recusado), cada uma com tamanho máximo. Respostas com `Cache-Control: no-store`.
+  - **Interruptor do proprietário:** o link pode ser desligado no painel (fica registrado nos Logs). Desligado ou inexistente, responde `404` igual, sem revelar qual dos dois.
+  - Helmet, CORS restrito e limite de body valem como no resto da API. Em produção eu somaria um CAPTCHA invisível (Turnstile) a partir de certo volume e o rate limit distribuído (Redis) já citado.
+- **helmet**, CORS restrito à origem do front e limite no tamanho do body JSON (`JSON_BODY_LIMIT`, padrão `100kb`).
 
 ### 4. Dados
 
-- **Preço em centavos (inteiro):** sem erro de ponto flutuante. O front converte "49,90" ↔ 4990.
-- **Busca sem acento:** campo `searchText` (nome + descrição + categoria, minúsculo, sem acento), mantido pelo repository. "cafe" acha "Café". Cada palavra precisa aparecer (AND).
+- **Preço em centavos (inteiro):** sem erro de ponto flutuante. No front, o campo de preço é uma máscara de moeda: digitar "4990" mostra "R$ 49,90" (`Intl.NumberFormat`) e envia 4990.
+- **Sem magic numbers: constantes no código, operação no `.env`.** Regras de domínio (tamanho de campo, teto de preço, limite de upload, limites do agente) ficam em `apps/api/src/shared/constants.ts`, separadas por seção e com comentário dizendo onde cada uma é usada. O model do Mongo e o schema Zod leem a mesma constante, então não divergem, e as mensagens de erro são montadas a partir dela ("no máximo 120 caracteres"). Ajustes de operação (rate limit, timeout e novas tentativas do LLM, tamanho do body) ficam no `.env`. O front tem o próprio `lib/constants.ts`, e os valores que espelham a API estão marcados com `[api]`.
+- **Imagens do seed versionadas no repositório:** as 24 fotos ficam em `apps/api/seed-assets/products` (640×640, ~900 KB no total), todas em domínio público ou CC0, com a fonte de cada uma em `CREDITS.md`. O seed grava as fotos pelo mesmo `FileStorage` do upload (chave fixa `seed/<nome>.jpg`, então rodar de novo substitui em vez de acumular), e o setup continua funcionando sem internet. O placeholder por categoria continua para produtos sem imagem.
+- **Busca sem acento:** campo `searchText` (nome + descrição + categoria, minúsculo, sem acento), mantido pelo repository. "cafe" acha "Café". Cada palavra precisa aparecer (AND), casando com o início de uma palavra.
+- **Ordenação e paginação no servidor:** mais recentes, nome (ordem do português, sem diferenciar acento), menor e maior preço, sempre com o `_id` desempatando, para a paginação não repetir nem pular produto. O front carrega 24 por vez com "Carregar mais", então a ordem vale para o catálogo inteiro.
+- **Categoria sem quase-duplicata:** "cafes", "CAFÉS" ou "Cafés " viram a categoria que já existe ("Cafés"), em vez de dividir o filtro e confundir o agente.
 - **Erros padronizados:** `{ error: { code, message, details? } }`. Erros de validação Zod viram `400` com o campo exato; email duplicado vira `409`; erro inesperado vira `500` genérico, sem stack para o cliente e logado.
-- **Variáveis de ambiente validadas na subida:** se `JWT_SECRET` faltar ou tiver menos de 32 caracteres, a API não sobe e diz por quê.
+- **Variáveis de ambiente validadas na subida:** se `JWT_SECRET` faltar ou tiver menos de 32 caracteres ou se `SEED_PASSWORD` tiver menos de 8, a API não sobe e diz por quê.
 
 ### 5. Frontend
 
 - **TanStack Query** para estado do servidor: cache, loading/erro e invalidação após criar, editar ou apagar. Sem Redux: não há estado global além da sessão, que fica num Context.
-- **Componentes de UI próprios** (~150 linhas em `components/ui.tsx`) com Tailwind, em vez de uma biblioteca inteira. O modal usa o `<dialog>` nativo: foco preso, ESC e acessibilidade sem dependência.
+- **Componentes de UI próprios** (~200 linhas em `components/ui.tsx`) com Tailwind, em vez de uma biblioteca inteira. O modal e a gaveta usam o `<dialog>` nativo: foco preso, ESC e acessibilidade sem dependência. Clicar fora fecha, mas só se o clique começou e terminou fora (selecionar o texto de um campo e soltar o mouse fora não fecha o modal).
 - **Respostas do agente renderizadas sem `dangerouslySetInnerHTML`:** um mini-renderer de markdown (listas e negrito) monta elementos React, então não há XSS vindo do texto do modelo ou das descrições.
-- **Permissão refletida na UI:** o user vê o catálogo em modo leitura (sem botões de editar), e a rota de Equipe só existe para admin. A segurança de verdade está na API; a UI só evita mostrar o que não funciona.
-- **Responsivo:** sidebar no desktop e barra inferior no mobile. **Dark mode** respeita o sistema, com toggle salvo e sem "flash" branco ao carregar.
+- **Permissão refletida na UI:** menus, botões e rotas saem da mesma ability do CASL da API. O user vê o catálogo em modo leitura, a Equipe aparece para admin e proprietário, e os Logs só para o proprietário. A segurança de verdade está na API; a UI só evita mostrar o que não funciona.
+- **Catálogo para operar:** grade (com foto) ou lista densa, ordenação, busca e filtros na URL (sobrevivem ao recarregar e podem ser compartilhados). Clicar num produto abre uma gaveta com a descrição completa e, para quem pode, Editar e Remover.
+- **Responsivo:** sidebar no desktop; no celular, barra inferior, lista como padrão, botão flutuante de novo produto e menu de conta. **Dark mode** respeita o sistema, com toggle salvo e sem "flash" branco ao carregar.
+- **Acessibilidade:** texto secundário com contraste AA nos dois temas (uma cor `muted` que muda com o tema), foco visível, leitor de tela anunciando só o início e o fim da resposta do chat (não cada pedaço do streaming) e animações desligadas para quem pede menos movimento.
 - **Login com contas de demonstração** em um clique, para quem for avaliar.
 
 ---
 
 ## Testes
 
-35 testes (`apps/api/test`), rodando contra um MongoDB em memória e um LLM roteirizado (sem custo, determinístico):
+**API: 135 testes** (`apps/api/test`), rodando contra um MongoDB em memória e um LLM roteirizado (sem custo, determinístico):
 
+- **Transações:** o log falha de propósito no meio da ação e nada fica pela metade (produto criado, editado ou apagado; pessoa, conversas e sessões dela; empresa do registro); dois proprietários se rebaixando ao mesmo tempo resultam em um `200` e um `409`. Conferido também ao contrário: com o vínculo à transação desligado, esses testes quebram.
+- **Sessão:** o refresh token só vai no cookie (`HttpOnly`, `SameSite=Strict`, `Path=/auth`) e só o hash fica no banco; rotação; reuso derruba a família e vira log; duas abas renovando juntas não derrubam a sessão; logout encerra no servidor; troca de senha e remoção derrubam as sessões da pessoa.
+- **Produtos:** ordenação por preço e por nome, paginação percorrendo o catálogo sem repetir item, categoria digitada diferente reaproveitando a existente, mensagens de validação em português.
 - **Isolamento:** listagem, busca, GET/PATCH/DELETE cruzado (`404`), `companyId` no body ignorado, categorias por empresa e `tenantGuard` bloqueando query sem tenant ou com `$exists`.
+- **Permissões:** tabela papel × ação das abilities do CASL (proprietário, admin e user em cada ação, inclusive "editar um proprietário" e "remover a si mesmo").
+- **Equipe:** admin edita e remove usuários; admin leva `403` ao editar, remover, criar ou promover proprietário; dois proprietários podem rebaixar um ao outro; o último proprietário nunca some (`409`); ninguém remove a si mesmo; usuário de outra empresa responde `404`; email duplicado responde `409`.
+- **Chat público:** slug gerado do nome, único e sem acento; backfill das empresas antigas; `404` para slug inexistente, inválido ou desligado; o agente responde sem login só com o catálogo da empresa do slug; histórico do navegador validado (tamanho, quantidade, papel `system` recusado); interruptor só do proprietário, registrado nos logs.
+- **Logs:** criar, editar (só o que mudou) e remover produto com quem fez; ações do próprio proprietário, logins e senha errada; senha mascarada; trecho da pergunta do chat sem a resposta; `403` para admin e user; isolamento entre empresas; filtro e paginação.
 - **Auth:** registro, email duplicado, validação, mesma resposta para senha errada e email inexistente, token adulterado e `alg: none`, `user` recebendo `403` na escrita, role lida do banco e token de usuário removido.
 - **Adaptador OpenAI:** remontagem do stream (texto e tool calls paralelas com argumentos fatiados), JSON quebrado, mapeamento de `finish_reason` e conversão das mensagens.
+- **Storage:** a rota de upload grava pelo storage injetado, com chave prefixada pela empresa e ignorando o nome enviado; o adaptador local recusa path traversal, não sobrescreve arquivos e é servido em `/uploads`.
 - **Agente:** tool executada com dados reais e o resultado devolvido ao modelo; **prompt injection tentando ler outra empresa**; tools paralelas; parâmetros inválidos; teto de iterações; histórico por usuário; eventos SSE; `503` sem chave.
+
+**E2E: 19 testes com Playwright** (`e2e/tests`), no navegador de verdade (desktop e celular), contra o app rodando. Só o LLM é simulado, com um SSE roteirizado interceptado no navegador: sem chave, sem custo e sempre o mesmo resultado. Cada teste cria e apaga os próprios dados.
+
+- **Login e sessão:** validação sem ida à API, erro genérico para senha errada, sessão que sobrevive ao recarregar (cookie de refresh, nada no `localStorage`) e termina no Sair, menu de cada papel, admin barrado em `/logs`.
+- **Catálogo:** criar com a máscara de preço e categoria reaproveitada, buscar, abrir o detalhe, editar e remover; filtros e ordenação na URL depois de recarregar; usuário em modo leitura; selecionar texto e soltar fora não fecha o modal.
+- **Assistente:** chip da consulta, resposta, anúncio para leitor de tela e produto citado abrindo o detalhe; "Perguntar ao assistente" com a pergunta pronta; link público copiado pelo admin e sem interruptor para ele.
+- **Chat público:** link inexistente, conversa sem conta que sobrevive ao recarregar, proprietário desligando o link (vira "Chat não disponível") e religando.
+- **Equipe e logs:** admin não mexe no proprietário; proprietário adiciona e remove uma pessoa, e as duas ações aparecem nos Logs com filtro na URL.
+- **Celular:** lista como padrão, botão flutuante, menu de conta com Sair e barra de abas.
 
 ---
 
@@ -208,19 +336,27 @@ sequenceDiagram
 
 | Método | Rota | Acesso | Descrição |
 |---|---|---|---|
-| POST | `/auth/register` | público | Cria empresa + admin, retorna `{ token, user }` |
+| POST | `/auth/register` | público | Cria empresa + proprietário, retorna `{ token, user }` |
 | POST | `/auth/login` | público | Retorna `{ token, user }` |
-| GET | `/auth/me` | logado | Usuário atual (restaurar sessão) |
-| GET | `/products?search=&category=&page=&pageSize=` | admin, user | Lista paginada |
-| GET | `/products/categories` | admin, user | Categorias com contagem |
-| GET | `/products/:id` | admin, user | Detalhe |
-| POST | `/products` | admin | Cria (`priceCents` inteiro) |
-| PATCH | `/products/:id` | admin | Atualiza parcialmente |
-| DELETE | `/products/:id` | admin | Remove |
-| POST | `/products/images` | admin | Upload (multipart `image`, JPG/PNG/WebP, 2 MB) → `{ url }` |
-| GET/POST | `/users` | admin | Lista / cria pessoas da equipe |
-| POST | `/chat` | admin, user | `{ message }` → JSON, ou SSE com `Accept: text/event-stream` |
-| GET/DELETE | `/chat/history` | admin, user | Histórico da conversa / nova conversa |
+| POST | `/auth/refresh` | cookie | Troca o refresh token (cookie) por um novo + JWT novo. Sem cookie: `204` |
+| POST | `/auth/logout` | cookie | Encerra a sessão no servidor e apaga o cookie |
+| GET | `/auth/me` | logado | Usuário atual |
+| GET | `/products?search=&category=&sort=&page=&pageSize=` | todos | Lista paginada (`sort`: `recent`, `name`, `price-asc`, `price-desc`) |
+| GET | `/products/categories` | todos | Categorias com contagem |
+| GET | `/products/:id` | todos | Detalhe |
+| POST | `/products` | owner, admin | Cria (`priceCents` inteiro) |
+| PATCH | `/products/:id` | owner, admin | Atualiza parcialmente |
+| DELETE | `/products/:id` | owner, admin | Remove |
+| POST | `/products/images` | owner, admin | Upload (multipart `image`, JPG/PNG/WebP, 2 MB) → `{ url }` |
+| GET/POST | `/users` | owner, admin | Lista / cria pessoas da equipe |
+| PATCH/DELETE | `/users/:id` | owner, admin | Edita (nome, email, senha, papel) / remove. Admin não mexe em proprietário |
+| GET | `/audit-logs?page=&pageSize=&action=&userId=&exclude=` | owner | Logs de auditoria da empresa (`exclude=auth.login` esconde as entradas no painel) |
+| GET | `/company` | owner, admin | Link do chat público (`slug`) e se está ligado |
+| PATCH | `/company/public-chat` | owner | `{ enabled }` liga ou desliga o link público |
+| GET | `/public/companies/:slug` | público | Nome da empresa do link (`404` se não existe ou está desligado) |
+| POST | `/public/companies/:slug/chat` | público | `{ message, history? }` → JSON ou SSE, como o `/chat` |
+| POST | `/chat` | todos | `{ message }` → JSON, ou SSE com `Accept: text/event-stream` |
+| GET/DELETE | `/chat/history` | todos | Histórico da conversa / nova conversa |
 | GET | `/health` | público | Status da API, do banco e do LLM |
 
 ---
@@ -228,19 +364,30 @@ sequenceDiagram
 ## O que eu faria diferente em produção
 
 **Segurança**
-- Access token curto (15 min) + **refresh token em cookie `httpOnly`** com rotação, no lugar do token no `localStorage`.
 - Segredos (`JWT_SECRET`, chave do LLM) num secret manager com rotação.
-- Rate limit distribuído (Redis) e **por tenant** além de por usuário, com limite de gasto de tokens por empresa.
+- **Rate limit com o contador fora do processo.** Hoje cada limite (login, renovação, chat, chat público) conta na memória da API: com várias instâncias atrás de um load balancer, cada uma contaria separado, e um restart zera tudo. O `express-rate-limit` aceita trocar só o armazenamento, sem mexer nas rotas:
+  - **Redis** (`rate-limit-redis`), a escolha natural: contador atômico (`INCR` + expiração) em memória, rápido e compartilhado entre instâncias;
+  - ou o **próprio MongoDB** (`rate-limit-mongo`), que evita mais uma peça de infraestrutura: uma coleção com índice TTL. Mais lento que o Redis, mas suficiente para limites de login e de chat.
+  Junto, limite de gasto de **tokens** por empresa (hoje o teto do chat público é por número de mensagens).
 - Guardrails no agente: classificação de entrada, logs de tentativas de prompt injection e revisão de respostas.
-- Upload direto para S3/R2 com URL pré-assinada, validação do tipo real do arquivo (magic bytes) e antivírus.
-- Auditoria (quem alterou qual produto e quando).
+- Imagens num object storage (S3/R2/MinIO): um adaptador novo de `FileStorage`, com upload direto do navegador por URL pré-assinada, validação do tipo real do arquivo (magic bytes) e antivírus.
+- Auditoria: os logs já existem (tela **Logs**) e já gravam na mesma transação que a ação. Em produção eu configuraria `trust proxy` no Express para o IP vir do cabeçalho do load balancer (hoje, atrás de um proxy, ficaria o IP do proxy) e enviaria os logs também para um armazenamento só de escrita (S3 com object lock ou SIEM), para nem um proprietário conseguir apagá-los.
 
 **Escala**
-- Cache do `resolveTenant` e do catálogo (Redis, invalidado na escrita).
-- Busca com **Atlas Search** (relevância, sinônimos, tolerância a erro de digitação) ou busca semântica com embeddings, para catálogos grandes.
+- **Cache com Redis, invalidado por mutação e com TTL máximo.** Hoje toda requisição autenticada faz 2 leituras no Mongo (`resolveTenant`) e o `/auth/me` repete a mesma consulta a cada recarga de página. Em produção:
+  - **Sessão (`/auth/me` e o contexto do `resolveTenant`):** chave `session:<userId>` com usuário, papel e empresa. O cache é **invalidado quando a informação muda**: novo login (grava de novo), logout (apaga; exige criar um `POST /auth/logout`, porque hoje o logout só limpa o token no navegador), mudança de papel, remoção do usuário ou renomeação da empresa. Isso mantém a regra atual de que um usuário rebaixado perde o acesso na hora.
+  - **Imagens:** guardar em cache os arquivos mais acessados, para não ir ao disco ou ao storage a cada visualização. A invalidação acontece **quando a imagem do produto muda** (troca ou remoção da `imageUrl`, ou produto apagado). Como cada upload gera uma chave nova (`<companyId>/<uuid>.<ext>`), uma imagem trocada nunca é servida desatualizada: a chave antiga só precisa ser removida. Com mais tráfego, o passo seguinte é uma CDN na frente do storage, com `Cache-Control: immutable`.
+  - **TTL máximo em tudo:** mesmo com invalidação por evento, cada chave expira sozinha (por exemplo, 15 min para sessão e 24 h para imagem). Se uma invalidação falhar (deploy no meio, Redis reiniciado, bug), o dado desatualizado tem vida limitada.
+  - Também entraria no cache o catálogo por empresa (`products:<companyId>:...`), invalidado em qualquer escrita de produto daquela empresa.
+- **Busca para catálogos com muitos produtos parecidos.** Hoje a busca exige todas as palavras, cada uma no início de uma palavra: "fone" não acha "microfone", e "camiseta azul" não traz as outras camisetas. Isso basta para 12 produtos, mas não para uma empresa com dezenas de variações quase iguais e nomes diferentes. Exemplo: um admin precisa editar o **"Microfone Bluetooth"**. Se pesquisar "Bluetooth", já acha hoje, porque é o início de uma palavra. Mas se pesquisar "fone", "Headset" ou "Headphone", ou digitar "Bluetoh" por engano, não acha. Eu evoluiria a busca em camadas, todas léxicas e sempre filtradas pelo `companyId`:
+  1. **Relevância em vez de filtro** (resolve "fone" e "camiseta azul"). Basta um termo aparecer, em qualquer parte da palavra, e uma pontuação ordena o resultado: termo no início de uma palavra do nome vale 3, no meio de uma palavra do nome vale 2, na descrição ou categoria vale 1. Assim "camiseta azul" mostra primeiro as azuis e depois as outras camisetas, e "fone" mostra o Fone Bluetooth e depois o microfone. Roda no MongoDB atual com um `aggregate` (`$regexMatch` + `$sort` pela pontuação), mudando só o `ProductRepository`. Os termos com menos de 3 letras continuariam casando só no início da palavra, para não trazer ruído.
+  2. **Sinônimos por empresa** (resolve "Headset" e "Headphone"). Essas palavras não têm letras em comum com "microfone", então nenhuma busca léxica as liga sozinha. Cada empresa manteria um dicionário próprio (`headset = headphone = fone de ouvido`), e a busca expandiria os termos antes de consultar. Como o vocabulário muda de um negócio para outro, o dicionário teria `companyId` e seria editável pelo admin. O Atlas Search já suporta isso nativamente, com uma coleção de mapeamento de sinônimos.
+  3. **Tolerância a erro de digitação** (resolve "Bluetoh"). É uma busca aproximada, que aceita até 1 ou 2 letras diferentes. O caminho natural é o operador `text` com `fuzzy` do **Atlas Search** (Lucene), que também traz o BM25 como ranking no lugar da pontuação manual do passo 1.
+
+  Busca semântica (embeddings + `$vectorSearch`) só entraria se, mesmo com sinônimos, os usuários continuassem descrevendo os produtos com palavras que não aparecem em lugar nenhum do catálogo.
 - **Prompt caching** (OpenAI e Anthropic) com prefixo estável (system prompt + tools primeiro), para reduzir custo e latência.
 - Fila (BullMQ/SQS) para o chat se a demanda crescer, com o SSE lendo de um canal pub/sub. Também dá para deixar a API stateless atrás de load balancer.
-- MongoDB em replica set (transações no registro empresa + admin) e, se necessário, sharding por `companyId`.
+- MongoDB em replica set de **três nós** (hoje é um nó só: tem transação, mas não redundância nem failover), ou o Atlas, que já é assim; e, se necessário, sharding por `companyId`.
 
 **Monitoramento**
 - Logs estruturados (já em JSON via pino) enviados para Datadog/Loki, com `requestId`, `companyId` e `userId`.
@@ -259,6 +406,5 @@ sequenceDiagram
 
 ## O que ficou de fora (e por quê)
 
-- **Testes de front:** priorizei testar o que é crítico (isolamento, permissões e agente) no backend. O próximo passo seria Playwright para o fluxo login → criar produto → perguntar no chat.
-- **Edição e remoção de pessoas da equipe:** a API tem só listar e criar; editar e remover seguiria o mesmo padrão.
-- **Imagens reais no seed:** usei placeholders por categoria para não depender de URLs externas. O upload e a URL de imagem funcionam pelo painel.
+- **CI:** os testes (API e e2e) rodam localmente; o próximo passo é um workflow no GitHub Actions subindo o Docker Compose e rodando as duas suítes a cada PR.
+- **Desfazer depois de remover:** a remoção pede confirmação citando o item e a consequência. Desfazer de verdade exigiria soft delete (listado em produção).

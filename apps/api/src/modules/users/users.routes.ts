@@ -1,46 +1,53 @@
 import { Router } from "express";
-import { z } from "zod";
-import { requireRole } from "../../middlewares/requireRole.js";
-import { getCtx, ROLES } from "../../shared/context.js";
-import { emailSchema, parse, passwordSchema } from "../../shared/validation.js";
-import { conflict } from "../../shared/errors.js";
-import { hashPassword } from "../auth/auth.service.js";
-import { UserModel, toPublicUser } from "./user.model.js";
-
-const createUserSchema = z.object({
-  name: z.string().trim().min(2).max(120),
-  email: emailSchema,
-  password: passwordSchema,
-  role: z.enum(ROLES).default("user"),
-});
+import { authorize } from "../../middlewares/authorize.js";
+import { getCtx } from "../../shared/context.js";
+import { parse, parseObjectId } from "../../shared/validation.js";
+import { audit } from "../audit/audit.service.js";
+import { createUserSchema, updateUserSchema } from "./users.schemas.js";
+import { usersService } from "./users.service.js";
+import { transaction } from "../../db/transaction.js";
 
 /**
- * Gestão de equipe (só admin). É assim que um usuário com role "user" entra numa empresa:
- * o admin cria a conta. O companyId vem sempre do contexto, nunca do body.
+ * Gestão de equipe. É assim que pessoas entram numa empresa: alguém com permissão cria a conta.
+ * O companyId vem sempre do contexto, nunca do body. Quem pode mexer em quem: shared/abilities.ts.
  */
 export function usersRoutes(): Router {
   const router = Router();
-  router.use(requireRole("admin"));
+  const service = (req: Parameters<typeof getCtx>[0]) => usersService(getCtx(req));
+  const target = (user: { id: string; name: string; email: string }) => ({ type: "user" as const, id: user.id, label: `${user.name} <${user.email}>` });
 
-  router.get("/", async (req, res) => {
-    const { companyId } = getCtx(req);
-    const users = await UserModel.find({ companyId }).sort({ createdAt: 1 });
-    res.json({ data: users.map(toPublicUser) });
+  router.get("/", authorize("read", "User"), async (req, res) => {
+    res.json({ data: await service(req).list() });
   });
 
-  router.post("/", async (req, res) => {
-    const { companyId } = getCtx(req);
+  router.post("/", authorize("create", "User"), async (req, res) => {
     const input = parse(createUserSchema, req.body);
-    if (await UserModel.exists({ email: input.email })) throw conflict("Email já cadastrado");
-
-    const user = await UserModel.create({
-      companyId,
-      name: input.name,
-      email: input.email,
-      role: input.role,
-      passwordHash: await hashPassword(input.password),
+    const user = await transaction(async () => {
+      const created = await service(req).create(input);
+      await audit(req, { action: "user.create", target: target(created), metadata: { role: created.role } });
+      return created;
     });
-    res.status(201).json({ data: toPublicUser(user) });
+    res.status(201).json({ data: user });
+  });
+
+  router.patch("/:id", authorize("update", "User"), async (req, res) => {
+    const id = parseObjectId(req.params.id);
+    const input = parse(updateUserSchema, req.body);
+    const user = await transaction(async () => {
+      const { user: updated, changes } = await service(req).update(id, input);
+      if (changes) await audit(req, { action: "user.update", target: target(updated), changes });
+      return updated;
+    });
+    res.json({ data: user });
+  });
+
+  router.delete("/:id", authorize("delete", "User"), async (req, res) => {
+    const id = parseObjectId(req.params.id);
+    await transaction(async () => {
+      const removed = await service(req).remove(id);
+      await audit(req, { action: "user.delete", target: target(removed), metadata: { role: removed.role } });
+    });
+    res.status(204).end();
   });
 
   return router;
