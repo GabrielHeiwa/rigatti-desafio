@@ -448,3 +448,15 @@ A arquitetura atual já prepara isso: o agente depende só da interface `LlmClie
 
 - **CI:** os testes (API e e2e) rodam localmente; o próximo passo é um workflow no GitHub Actions subindo o Docker Compose e rodando as duas suítes a cada PR.
 - **Desfazer depois de remover:** a remoção pede confirmação citando o item e a consequência. Desfazer de verdade exigiria soft delete (listado em produção).
+
+---
+
+## Uso de IA no desenvolvimento
+
+Usei IA (Claude Code) como ferramenta neste projeto. O motivo é simples: no prazo do desafio, eu queria entregar com bastante qualidade **e** fazer tudo o que tinha vontade de fazer, e ela é a ferramenta que me ajuda a agilizar o processo e entregar mais em menos tempo.
+
+A divisão foi clara: **as decisões são minhas, e a validação não depende da IA**.
+
+- **Eu decidi o que construir e como.** Por exemplo: permissões com CASL, porque se leem como frases; o papel de proprietário e a regra de nunca ficar sem um; inversão de dependência só onde há troca real (por isso tirei o MinIO e o segundo provedor de LLM, que só aumentavam o projeto); constantes de domínio no código e ajustes de operação no `.env`; refresh token com rotação; o Mongo em replica set para gravar ação e log na mesma transação; e os documentos do produto preenchendo o cadastro, com visibilidade escolhida por arquivo. Quando a implementação saiu diferente do que eu queria (o primeiro rascunho colocou anexos no chat, e o que eu queria eram anexos no cadastro do produto), corrigi o rumo.
+- **Eu revisei e validei, sem confiar só no que a ferramenta dizia.** Cada mudança passou por testes de API, testes e2e no navegador e testes de mutação (quebrar o código de propósito para ver se algum teste pega). As funcionalidades com IA foram testadas com o modelo real. O setup foi testado do zero, clonando o repositório e seguindo só este README. Essa checagem achou bugs reais pelo caminho: empresa podendo ficar sem proprietário em concorrência, preço "sob consulta" virando R$ 0,00, documento de um produto aparecendo por um instante no formulário de outro e testes que não testavam o que diziam.
+- **Sei explicar cada decisão.** Os porquês estão neste README, junto com as alternativas que considerei e o que eu faria diferente em produção.
