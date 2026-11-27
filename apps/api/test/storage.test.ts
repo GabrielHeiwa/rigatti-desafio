@@ -50,7 +50,7 @@ describe("POST /products/images", () => {
 
   it("grava pelo storage injetado, com chave prefixada pela empresa", async () => {
     const storage = new InMemoryStorage();
-    const app = createApp({ llm: null, storage });
+    const app = createApp({ llm: null, storage, documentStorage: new InMemoryStorage() });
     const token = await login(app, "admin@cafearoma.com");
     const company = await CompanyModel.findOne({ name: "Café Aroma" });
 
@@ -65,7 +65,7 @@ describe("POST /products/images", () => {
 
   it("user comum não faz upload e formato inválido responde 400", async () => {
     const storage = new InMemoryStorage();
-    const app = createApp({ llm: null, storage });
+    const app = createApp({ llm: null, storage, documentStorage: new InMemoryStorage() });
     const user = await login(app, "user@cafearoma.com");
     const admin = await login(app, "admin@cafearoma.com");
 
@@ -82,7 +82,7 @@ describe("POST /products/images", () => {
     try {
       const storage = new LocalDiskStorage(dir, "http://localhost:3333/uploads");
       await storage.init();
-      const app = createApp({ llm: null, storage });
+      const app = createApp({ llm: null, storage, documentStorage: new InMemoryStorage() });
       const token = await login(app, "admin@cafearoma.com");
 
       const res = await request(app).post("/products/images").set(auth(token)).attach("image", PNG, { filename: "a.png", contentType: "image/png" });

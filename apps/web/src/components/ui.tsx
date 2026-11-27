@@ -151,7 +151,7 @@ export function Dialog({
 }) {
   const modal = useModal(open, onClose);
   return (
-    <dialog {...modal} className={cn("m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl open:animate-slide-up", modalSurface, className)}>
+    <dialog {...modal} className={cn("m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto overscroll-contain rounded-2xl open:animate-slide-up", modalSurface, className)}>
       {open && (
         <div className="p-6">
           <div className="mb-5 flex items-start justify-between gap-4">

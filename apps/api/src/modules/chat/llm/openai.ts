@@ -23,7 +23,8 @@ export class OpenAiLlmClient implements LlmClient {
     const stream = await this.client.chat.completions.create({
       model: this.model,
       messages: toOpenAiMessages(request.system, request.messages),
-      tools: toOpenAiTools(request.tools),
+      // Sem ferramentas (ex.: sugestão de campos), omite o campo: a API não aceita lista vazia
+      tools: request.tools.length ? toOpenAiTools(request.tools) : undefined,
       max_completion_tokens: OPENAI_MAX_COMPLETION_TOKENS,
       stream: true,
     });

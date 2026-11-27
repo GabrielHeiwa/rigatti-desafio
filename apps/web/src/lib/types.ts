@@ -86,6 +86,9 @@ export type AuditAction =
   | "product.update"
   | "product.delete"
   | "product.image_upload"
+  | "product.document_add"
+  | "product.document_visibility"
+  | "product.document_remove"
   | "user.create"
   | "user.update"
   | "user.delete"
@@ -108,4 +111,27 @@ export interface CompanySettings {
   name: string;
   slug: string | null;
   publicChatEnabled: boolean;
+}
+
+export type DocumentKind = "pdf" | "docx" | "xlsx" | "pptx";
+/** internal = só o assistente da equipe usa; public = o chat dos clientes também */
+export type DocumentVisibility = "internal" | "public";
+
+export interface ProductDocument {
+  id: string;
+  name: string;
+  kind: DocumentKind;
+  sizeBytes: number;
+  visibility: DocumentVisibility;
+  truncated: boolean;
+  uploadedBy: string;
+  createdAt: string;
+}
+
+/** Campos sugeridos pela IA a partir dos documentos (null = o documento não tinha a informação) */
+export interface ProductSuggestion {
+  name: string | null;
+  description: string | null;
+  priceCents: number | null;
+  category: string | null;
 }

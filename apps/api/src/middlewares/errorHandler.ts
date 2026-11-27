@@ -5,7 +5,7 @@ import { ZodError } from "zod";
 import { TenantGuardError } from "../db/tenantGuard.js";
 import { AppError } from "../shared/errors.js";
 import { logger } from "../shared/logger.js";
-import { BYTES_PER_MB, MONGO_DUPLICATE_KEY_ERROR, UPLOAD_MAX_BYTES } from "../shared/constants.js";
+import { BYTES_PER_MB, MONGO_DUPLICATE_KEY_ERROR, PRODUCT_DOCUMENT_MAX_BYTES, PRODUCT_DOCUMENT_MAX_FILES_PER_UPLOAD, UPLOAD_MAX_BYTES } from "../shared/constants.js";
 
 export const notFoundHandler: RequestHandler = (_req, res) => {
   res.status(404).json({ error: { code: "NOT_FOUND", message: "Rota não encontrada" } });
@@ -39,7 +39,17 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   }
 
   if (err instanceof multer.MulterError) {
-    const message = err.code === "LIMIT_FILE_SIZE" ? `Imagem maior que ${UPLOAD_MAX_BYTES / BYTES_PER_MB} MB` : "Upload inválido";
+    // Mensagem conforme o upload: imagem de produto (campo "image") ou documentos do produto (campo "files")
+    const isDocument = err.field === "files";
+    const message =
+      err.code === "LIMIT_FILE_SIZE"
+        ? isDocument
+          ? `Cada arquivo pode ter no máximo ${PRODUCT_DOCUMENT_MAX_BYTES / BYTES_PER_MB} MB`
+          : `Imagem maior que ${UPLOAD_MAX_BYTES / BYTES_PER_MB} MB`
+        : // o multer não informa o campo no excesso de arquivos; só as rotas de documentos aceitam mais de 1
+          err.code === "LIMIT_FILE_COUNT" || (isDocument && err.code === "LIMIT_UNEXPECTED_FILE")
+          ? `Envie no máximo ${PRODUCT_DOCUMENT_MAX_FILES_PER_UPLOAD} arquivos por vez`
+          : "Upload inválido";
     res.status(400).json({ error: { code: "BAD_UPLOAD", message } });
     return;
   }

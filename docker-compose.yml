@@ -41,9 +41,12 @@ services:
       CORS_ORIGIN: http://localhost:5173
       PUBLIC_URL: http://localhost:3333
       UPLOAD_DIR: uploads
+      DOCUMENTS_DIR: documents
     volumes:
       # Imagens enviadas sobrevivem a recriar o container
       - uploads:/app/apps/api/uploads
+      # Documentos dos produtos (briefing, estoque): volume próprio e privado, fora do /uploads
+      - documents:/app/apps/api/documents
     depends_on:
       mongo:
         condition: service_healthy
@@ -68,3 +71,4 @@ services:
 volumes:
   mongo-data:
   uploads:
+  documents:

@@ -35,6 +35,12 @@ export const CHAT_MESSAGE_MAX_LENGTH = 2_000;
 export const TYPING_DOT_DELAYS_MS = [0, 150, 300] as const;
 /** [api] PUBLIC_CHAT_HISTORY_MAX_MESSAGES: mensagens anteriores mandadas como contexto no chat público. PublicChatPage */
 export const PUBLIC_CHAT_HISTORY_MAX_MESSAGES = 10;
+/** [api] PRODUCT_DOCUMENT_*: documentos por envio, tamanho de cada e total por produto. ProductDocuments */
+export const PRODUCT_DOCUMENT_MAX_FILES_PER_UPLOAD = 3;
+export const PRODUCT_DOCUMENT_MAX_BYTES = 5 * 1024 * 1024;
+export const PRODUCT_DOCUMENT_MAX_PER_PRODUCT = 10;
+/** Formatos aceitos no seletor (a API confere pelo conteúdo, não pela extensão). ProductDocuments */
+export const PRODUCT_DOCUMENT_ACCEPT = ".pdf,.docx,.xlsx,.pptx";
 /** Separador entre eventos no protocolo SSE (linha em branco). lib/api (streamChat) */
 export const SSE_EVENT_SEPARATOR = "\n\n";
 

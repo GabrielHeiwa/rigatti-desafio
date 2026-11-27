@@ -77,6 +77,24 @@ export const REFRESH_REUSE_GRACE_SECONDS = 30;
 /** Custo do bcrypt (2^10 iterações): auth.service */
 export const BCRYPT_ROUNDS = 10;
 
+// ─── Documentos do produto ────────────────────────────────────────────────────
+// Briefing, planilha de estoque, apresentação: anexados no cadastro do produto. A IA usa o texto
+// para sugerir os campos do formulário, e o assistente, para responder sobre o produto.
+
+/** [front] Arquivos por envio e tamanho de cada um: product.routes (multer) */
+export const PRODUCT_DOCUMENT_MAX_FILES_PER_UPLOAD = 3;
+export const PRODUCT_DOCUMENT_MAX_BYTES = 5 * BYTES_PER_MB;
+/** [front] Documentos guardados por produto: documents.service */
+export const PRODUCT_DOCUMENT_MAX_PER_PRODUCT = 10;
+/** Teto do conteúdo DESCOMPACTADO de um .docx/.xlsx/.pptx (são zips): barra "zip bomb". documents/extract */
+export const DOCUMENT_MAX_UNZIPPED_BYTES = 50 * BYTES_PER_MB;
+/** Texto guardado por documento (o resto é cortado, com aviso): documents/extract */
+export const DOCUMENT_MAX_CHARS = 20_000;
+/** Páginas lidas de um PDF: documents/extract */
+export const DOCUMENT_MAX_PDF_PAGES = 50;
+/** Texto dos documentos que vai ao modelo numa consulta (ferramenta do agente e sugestão de campos): documents */
+export const DOCUMENT_CONTEXT_MAX_CHARS = 30_000;
+
 // ─── Auditoria ────────────────────────────────────────────────────────────────
 
 /** Logs mais antigos que isso são apagados pelo próprio Mongo (índice TTL): audit.model */

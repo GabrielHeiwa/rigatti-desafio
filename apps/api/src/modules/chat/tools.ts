@@ -5,6 +5,7 @@ import { ProductRepository } from "../products/product.repository.js";
 import { toProductDTO, type ProductDTO } from "../products/product.service.js";
 import type { ToolSpec } from "./llm/index.js";
 import { CENTS_PER_REAL, OBJECT_ID_PATTERN, PRODUCT_CATEGORY_MAX_LENGTH, SEARCH_QUERY_MAX_LENGTH, TOOL_MAX_RESULTS } from "../../shared/constants.js";
+import { documentNamesByProduct, documentsForModel, documentTextFor, type Audience } from "../products/documents/documents.service.js";
 
 /**
  * Tools que o agente pode chamar.
@@ -16,6 +17,11 @@ import { CENTS_PER_REAL, OBJECT_ID_PATTERN, PRODUCT_CATEGORY_MAX_LENGTH, SEARCH_
  */
 export interface ToolContext {
   companyId: string;
+  /**
+   * Quem está sendo atendido: a equipe (chat logado) ou um cliente (chat público).
+   * Decide quais documentos dos produtos o agente enxerga: o cliente só os marcados como públicos.
+   */
+  audience: Audience;
 }
 
 export interface ToolExecution {
@@ -70,6 +76,18 @@ export const toolDefinitions: ToolSpec[] = [
     },
   },
   {
+    name: "read_product_documents",
+    description:
+      "Lê os documentos anexados a um produto (briefing, ficha técnica, planilha, apresentação). Use quando a pergunta " +
+      "precisar de detalhes que não estão na descrição, e o produto tiver documentos (campo documents nas outras ferramentas).",
+    parameters: {
+      type: "object",
+      properties: { product_id: { type: "string", description: "Id do produto" } },
+      required: ["product_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "list_categories",
     description: "Lista as categorias do catálogo com a quantidade de produtos em cada uma.",
     parameters: { type: "object", properties: {}, additionalProperties: false },
@@ -77,13 +95,15 @@ export const toolDefinitions: ToolSpec[] = [
 ];
 
 /** Formato enxuto para o modelo: só o que ele precisa para responder (menos tokens). */
-function toToolProduct(p: ProductDoc) {
+function toToolProduct(p: ProductDoc, documents: string[] = []) {
   return {
     id: p._id.toString(),
     name: p.name,
     description: p.description,
     category: p.category,
     price: formatBRL(p.priceCents),
+    // Só os nomes; o conteúdo vem por read_product_documents, quando a pergunta precisar
+    ...(documents.length && { documents }),
   };
 }
 
@@ -106,7 +126,8 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
         maxPriceCents: input.max_price != null ? Math.round(input.max_price * CENTS_PER_REAL) : undefined,
         limit: input.limit ?? TOOL_MAX_RESULTS,
       });
-      return ok({ total, returned: items.length, products: items.map(toToolProduct) }, items.map(toProductDTO));
+      const docs = await documentNamesByProduct(ctx.companyId, items.map((p) => p._id.toString()), ctx.audience);
+      return ok({ total, returned: items.length, products: items.map((p) => toToolProduct(p, docs.get(p._id.toString()))) }, items.map(toProductDTO));
     }
 
     case "get_product": {
@@ -115,7 +136,19 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
       const product = await repo.findById(parsed.data.product_id);
       // Produto de outra empresa cai aqui também: para o agente, simplesmente não existe.
       if (!product) return fail("Produto não encontrado no catálogo desta empresa");
-      return ok(toToolProduct(product), [toProductDTO(product)]);
+      const docs = await documentNamesByProduct(ctx.companyId, [product._id.toString()], ctx.audience);
+      return ok(toToolProduct(product, docs.get(product._id.toString())), [toProductDTO(product)]);
+    }
+
+    case "read_product_documents": {
+      const parsed = getProductInput.safeParse(rawInput);
+      if (!parsed.success || !OBJECT_ID_PATTERN.test(parsed.data.product_id)) return fail("product_id inválido");
+      const product = await repo.findById(parsed.data.product_id);
+      if (!product) return fail("Produto não encontrado no catálogo desta empresa");
+      // Cliente no chat público: só documentos marcados como "pode usar com clientes"
+      const docs = await documentTextFor(ctx.companyId, parsed.data.product_id, ctx.audience);
+      if (docs.length === 0) return ok({ product: product.name, documents: [], note: "Este produto não tem documentos disponíveis para esta conversa." });
+      return ok({ product: product.name, content: documentsForModel(docs) }, [toProductDTO(product)]);
     }
 
     case "list_categories": {

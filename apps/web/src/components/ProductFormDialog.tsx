@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, Link2, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import type { Product, ProductInput } from "@/lib/types";
 import { CurrencyInput } from "./CurrencyInput";
+import { ProductDocumentsField, type PendingDocument } from "./ProductDocuments";
 import { ProductImage } from "./ProductImage";
 import { Button, Dialog, Field, Input, Textarea } from "./ui";
 import { PRODUCT_PRICE_MAX_CENTS } from "@/lib/constants";
@@ -29,15 +30,23 @@ const FORM_FIELDS = new Set(["name", "description", "price", "category", "imageU
 
 const empty: FormState = { name: "", description: "", priceCents: null, category: "", imageUrl: "" };
 
-export function ProductFormDialog({ open, product, categories, onClose }: Props) {
+export function ProductFormDialog({ open, product, categories, onClose: close }: Props) {
   const queryClient = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState<FormState>(empty);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [pendingDocs, setPendingDocs] = useState<PendingDocument[]>([]);
+  const onClose = () => {
+    setPendingDocs([]); // documentos escolhidos e não salvos nunca podem ir para outro produto
+    close();
+  };
 
-  useEffect(() => {
+  // useLayoutEffect (e não useEffect): o estado volta ao do produto aberto ANTES de a tela ser pintada.
+  // Com useEffect, ao reabrir, os campos e documentos do produto anterior apareciam por um instante.
+  useLayoutEffect(() => {
     if (!open) return;
     setErrors({});
+    setPendingDocs([]);
     setForm(
       product
         ? {
@@ -57,12 +66,54 @@ export function ProductFormDialog({ open, product, categories, onClose }: Props)
     onError: (err) => toast.error(err.message),
   });
 
+  // A IA lê os documentos anexados e sugere os campos. Só preenche o que está VAZIO: nada que a
+  // pessoa já digitou é sobrescrito, e tudo continua editável antes de salvar.
+  const suggest = useMutation({
+    mutationFn: () => api.suggestFromDocuments(pendingDocs.map((d) => d.file)),
+    onSuccess: ({ data }) => {
+      const next = { ...form };
+      const filled: string[] = [];
+      if (!form.name.trim() && data.name) {
+        next.name = data.name;
+        filled.push("nome");
+      }
+      if (!form.description.trim() && data.description) {
+        next.description = data.description;
+        filled.push("descrição");
+      }
+      if (form.priceCents === null && data.priceCents !== null) {
+        next.priceCents = data.priceCents;
+        filled.push("preço");
+      }
+      if (!form.category.trim() && data.category) {
+        next.category = data.category;
+        filled.push("categoria");
+      }
+      setForm(next);
+      if (filled.length) toast.success(`Preenchi ${filled.join(", ")} a partir dos documentos. Revise antes de salvar.`);
+      else toast.info("Os documentos não trouxeram nada para os campos vazios.");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
   const save = useMutation({
-    mutationFn: (input: ProductInput) => (product ? api.updateProduct(product.id, input) : api.createProduct(input)),
-    onSuccess: () => {
+    mutationFn: async (input: ProductInput) => {
+      const { data: saved } = product ? await api.updateProduct(product.id, input) : await api.createProduct(input);
+      if (pendingDocs.length === 0) return { saved, docsError: null };
+      // Documentos vão depois do produto existir. Se falharem, o produto já está salvo: avisa e segue
+      try {
+        await api.uploadProductDocuments(saved.id, pendingDocs);
+        return { saved, docsError: null };
+      } catch (err) {
+        return { saved, docsError: (err as Error).message };
+      }
+    },
+    onSuccess: ({ saved, docsError }) => {
       queryClient.invalidateQueries({ queryKey: ["products"] });
       queryClient.invalidateQueries({ queryKey: ["categories"] });
-      toast.success(product ? "Produto atualizado" : "Produto criado");
+      queryClient.invalidateQueries({ queryKey: ["product-documents", saved.id] });
+      if (docsError) toast.error(`Produto salvo, mas os documentos não foram anexados: ${docsError}`);
+      else toast.success(product ? "Produto atualizado" : pendingDocs.length ? "Produto criado com os documentos" : "Produto criado");
       onClose();
     },
     onError: (err) => {
@@ -103,10 +154,19 @@ export function ProductFormDialog({ open, product, categories, onClose }: Props)
     <Dialog
       open={open}
       onClose={onClose}
+      className="max-w-2xl"
       title={product ? "Editar produto" : "Novo produto"}
       description={product ? "As alterações já valem para o assistente de IA." : "O produto fica disponível na hora para o assistente."}
     >
       <form onSubmit={submit} className="space-y-4" noValidate>
+        <ProductDocumentsField
+          productId={product?.id ?? null}
+          pending={pendingDocs}
+          onPendingChange={setPendingDocs}
+          onSuggest={() => suggest.mutate()}
+          suggesting={suggest.isPending}
+        />
+
         <div className="flex gap-4">
           <div className="relative size-24 shrink-0 overflow-hidden rounded-xl ring-1 ring-zinc-200 dark:ring-zinc-800">
             <ProductImage src={form.imageUrl || null} name={form.name} category={form.category || "x"} className="size-full" />

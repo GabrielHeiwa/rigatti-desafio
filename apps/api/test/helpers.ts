@@ -78,11 +78,17 @@ export class InMemoryStorage implements FileStorage {
     this.files.set(file.key, file);
     return { key: file.key, url: `memory://${file.key}` };
   }
+  async read(key: string) {
+    const file = this.files.get(key);
+    if (!file) throw new Error(`não encontrado: ${key}`);
+    return file.body;
+  }
   async delete(key: string) {
     this.files.delete(key);
   }
 }
 
 /** App de teste com dependências falsas (LLM roteirizado ou nenhum, storage em memória). */
-export const buildTestApp = (llm: LlmClient | null = null, storage: FileStorage = new InMemoryStorage()) => createApp({ llm, storage });
+export const buildTestApp = (llm: LlmClient | null = null, storage: FileStorage = new InMemoryStorage(), documentStorage: FileStorage = new InMemoryStorage()) =>
+  createApp({ llm, storage, documentStorage });
 export const appWithoutLlm = () => buildTestApp();

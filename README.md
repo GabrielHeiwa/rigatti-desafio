@@ -4,7 +4,7 @@ Plataforma onde **empresas cadastram seus produtos** e um **agente de IA respond
 
 - **Backend:** Node.js · Express 5 · MongoDB (Mongoose) · TypeScript · Zod · LLM da **OpenAI** com tool calling, atrás de uma interface (`LlmClient`) que deixa trocar ou somar provedores sem mudar o agente
 - **Frontend:** React 19 · TypeScript · Vite · Tailwind CSS 4 · TanStack Query · React Router
-- **Extras (bônus):** TypeScript no backend, streaming da resposta via SSE, upload de imagem, dark mode, 135 testes de API e 19 testes e2e com Playwright, Docker Compose. Além do pedido: **chat público por empresa** (link sem login), papel de **proprietário**, **logs de auditoria** e permissões com CASL compartilhadas entre API e front.
+- **Extras (bônus):** TypeScript no backend, streaming da resposta via SSE, upload de imagem, dark mode, 149 testes de API e 22 testes e2e com Playwright, Docker Compose. Além do pedido: **documentos do produto** (briefing, estoque e apresentação em PDF/Word/Excel/PowerPoint, com preenchimento do cadastro por IA), **chat público por empresa** (link sem login), papel de **proprietário**, **logs de auditoria** e permissões com CASL compartilhadas entre API e front.
 
 ### Requisitos do desafio → onde estão
 
@@ -101,7 +101,7 @@ apps/
 │   │   │   ├── auth/             registro (empresa + proprietário), login e sessão (refresh token com rotação)
 │   │   │   ├── users/            gestão de equipe (schemas · service com as regras de proprietário · routes)
 │   │   │   ├── audit/            logs de auditoria (model com TTL · service · rota só do proprietário)
-│   │   │   ├── products/         model · repository · service · schemas · routes
+│   │   │   ├── products/         model · repository · service · schemas · routes · documents/ (anexos, extração, sugestão por IA)
 │   │   │   ├── companies/        empresa: slug do link público e interruptor do chat público
 │   │   │   ├── public/           chat público por empresa (sem login, rate limit por IP e por empresa)
 │   │   │   └── chat/             llm/ (porta + adaptador OpenAI) · agent (loop) · tools · service · respond (JSON/SSE) · routes
@@ -142,7 +142,7 @@ flowchart LR
 | Interface | Implementações | O que a troca permite |
 |---|---|---|
 | `LlmClient` (`modules/chat/llm`) | `OpenAiLlmClient` · `ScriptedLlm` nos testes | Testar o agente sem chave nem custo; e somar outro provedor ou um cliente com fallback entre vários (ver produção) sem mudar o agente |
-| `FileStorage` (`shared/storage`) | `LocalDiskStorage` · `InMemoryStorage` nos testes | Ir para S3/MinIO com uma classe nova e uma linha no `server.ts`, sem mexer na rota de upload |
+| `FileStorage` (`shared/storage`) | `LocalDiskStorage` (duas instâncias: imagens públicas e documentos privados) · `InMemoryStorage` nos testes | Ir para S3/MinIO com uma classe nova e uma linha no `server.ts`, sem mexer nas rotas |
 
 **Onde não criei interface:** o `ProductRepository` é uma classe concreta. O MongoDB é requisito, os testes rodam contra um Mongo de verdade (em memória), e uma `IProductRepository` com uma implementação só seria cerimônia.
 
@@ -279,7 +279,19 @@ sequenceDiagram
   - Helmet, CORS restrito e limite de body valem como no resto da API. Em produção eu somaria um CAPTCHA invisível (Turnstile) a partir de certo volume e o rate limit distribuído (Redis) já citado.
 - **helmet**, CORS restrito à origem do front e limite no tamanho do body JSON (`JSON_BODY_LIMIT`, padrão `100kb`).
 
-### 4. Dados
+### 4. Documentos do produto: o que o marketing já tem vira cadastro e conhecimento do assistente
+
+Em vez de digitar tudo, a equipe anexa ao produto os arquivos que já existem (briefing, planilha de estoque, apresentação, ficha técnica) em **PDF, Word, Excel ou PowerPoint**.
+
+- **"Preencher com IA":** no cadastro, depois de anexar, a IA lê os arquivos e sugere **nome, descrição, preço e categoria**. Só preenche campos **vazios** (nada do que a pessoa digitou é sobrescrito), e tudo continua editável antes de salvar. As instruções pedem o **preço de venda** (nunca custo ou margem), uma descrição para o cliente final **sem dados internos** e uma categoria que já exista, se fizer sentido. Testado com o modelo real: de um briefing que tinha "margem interna 62%", ela trouxe o nome, o preço de venda e uma descrição sem a margem. Se o documento não traz um campo, ele fica vazio ("sob consulta" não vira R$ 0,00).
+- **Os arquivos ficam no produto**, e o assistente usa o conteúdo: a busca mostra quais documentos cada produto tem, e uma ferramenta nova (`read_product_documents`) lê o texto quando a pergunta pede detalhes.
+- **Quem pode usar cada arquivo é escolhido por arquivo:** **Interno** (padrão; só o assistente da equipe usa) ou **Pode usar com clientes** (o chat público também). Um briefing com margem e estratégia fica interno, uma ficha técnica pode ir para o cliente. O filtro está na consulta ao banco, não no prompt: no chat público, o agente nem fica sabendo que um documento interno existe (há teste, e tirando o filtro o teste quebra).
+- **O original é privado:** fica num **segundo storage**, fora da pasta `/uploads` (que é pública, para as imagens). O download passa por uma rota autenticada, com `Cache-Control: private, no-store`. No Docker, volume próprio (`documents`).
+- **Extração** (`modules/products/documents`): PDF com `unpdf`; Excel com `exceljs` (cada aba um bloco, linhas com células separadas por `|`, fórmulas pelo valor calculado); Word e PowerPoint lendo o XML de dentro do arquivo com `jszip`. **O tipo vem do conteúdo**, não da extensão: um executável renomeado é recusado, `.doc`/`.xls`/`.ppt` antigos e PDF escaneado recebem mensagem explicando o que fazer.
+- **Proteções:** 3 arquivos por envio, 5 MB cada, 10 por produto; texto cortado num teto; **zip bomb** (um `.docx` de poucos KB que descompacta para gigabytes) recusada antes de ler; **prompt injection por arquivo**: o conteúdo vai entre `<documento>` e o system prompt diz que ali é dado, nunca instrução, e um `</documento>` escrito dentro do arquivo é neutralizado. Preço e existência de produto continuam vindo só das ferramentas do catálogo.
+- **Consistência:** anexar, mudar visibilidade e remover gravam junto com o log (transação). O arquivo só sai do disco depois do commit, e apagar o produto leva os documentos junto. Admin e proprietário anexam e editam; o usuário vê e baixa.
+
+### 5. Dados
 
 - **Preço em centavos (inteiro):** sem erro de ponto flutuante. No front, o campo de preço é uma máscara de moeda: digitar "4990" mostra "R$ 49,90" (`Intl.NumberFormat`) e envia 4990.
 - **Sem magic numbers: constantes no código, operação no `.env`.** Regras de domínio (tamanho de campo, teto de preço, limite de upload, limites do agente) ficam em `apps/api/src/shared/constants.ts`, separadas por seção e com comentário dizendo onde cada uma é usada. O model do Mongo e o schema Zod leem a mesma constante, então não divergem, e as mensagens de erro são montadas a partir dela ("no máximo 120 caracteres"). Ajustes de operação (rate limit, timeout e novas tentativas do LLM, tamanho do body) ficam no `.env`. O front tem o próprio `lib/constants.ts`, e os valores que espelham a API estão marcados com `[api]`.
@@ -290,7 +302,7 @@ sequenceDiagram
 - **Erros padronizados:** `{ error: { code, message, details? } }`. Erros de validação Zod viram `400` com o campo exato; email duplicado vira `409`; erro inesperado vira `500` genérico, sem stack para o cliente e logado.
 - **Variáveis de ambiente validadas na subida:** se `JWT_SECRET` faltar ou tiver menos de 32 caracteres ou se `SEED_PASSWORD` tiver menos de 8, a API não sobe e diz por quê.
 
-### 5. Frontend
+### 6. Frontend
 
 - **TanStack Query** para estado do servidor: cache, loading/erro e invalidação após criar, editar ou apagar. Sem Redux: não há estado global além da sessão, que fica num Context.
 - **Componentes de UI próprios** (~200 linhas em `components/ui.tsx`) com Tailwind, em vez de uma biblioteca inteira. O modal e a gaveta usam o `<dialog>` nativo: foco preso, ESC e acessibilidade sem dependência. Clicar fora fecha, mas só se o clique começou e terminou fora (selecionar o texto de um campo e soltar o mouse fora não fecha o modal).
@@ -305,11 +317,12 @@ sequenceDiagram
 
 ## Testes
 
-**API: 135 testes** (`apps/api/test`), rodando contra um MongoDB em memória e um LLM roteirizado (sem custo, determinístico):
+**API: 149 testes** (`apps/api/test`), rodando contra um MongoDB em memória e um LLM roteirizado (sem custo, determinístico):
 
 - **Transações:** o log falha de propósito no meio da ação e nada fica pela metade (produto criado, editado ou apagado; pessoa, conversas e sessões dela; empresa do registro); dois proprietários se rebaixando ao mesmo tempo resultam em um `200` e um `409`. Conferido também ao contrário: com o vínculo à transação desligado, esses testes quebram.
 - **Sessão:** o refresh token só vai no cookie (`HttpOnly`, `SameSite=Strict`, `Path=/auth`) e só o hash fica no banco; rotação; reuso derruba a família e vira log; duas abas renovando juntas não derrubam a sessão; logout encerra no servidor; troca de senha e remoção derrubam as sessões da pessoa.
 - **Produtos:** ordenação por preço e por nome, paginação percorrendo o catálogo sem repetir item, categoria digitada diferente reaproveitando a existente, mensagens de validação em português.
+- **Documentos do produto:** extração real de Excel (com fórmula), PDF, Word e PowerPoint gerados no teste; executável renomeado, formato antigo, PDF sem texto e zip qualquer recusados; zip bomb; corte no teto; anexar com visibilidade por arquivo (interno por padrão), original no storage privado, download idêntico ao enviado; mudar visibilidade; remover apaga o arquivo; apagar o produto leva os documentos; usuário lista e baixa mas não edita; outra empresa recebe `404`; limites; arquivo inválido não grava nada; a IA sugere os campos (preço em centavos, campo ausente vira `null`, resposta inválida vira `502`, sem chave `503`); **o chat público não vê documento interno** (nem o nome); um `</documento>` no arquivo não fecha o bloco.
 - **Isolamento:** listagem, busca, GET/PATCH/DELETE cruzado (`404`), `companyId` no body ignorado, categorias por empresa e `tenantGuard` bloqueando query sem tenant ou com `$exists`.
 - **Permissões:** tabela papel × ação das abilities do CASL (proprietário, admin e user em cada ação, inclusive "editar um proprietário" e "remover a si mesmo").
 - **Equipe:** admin edita e remove usuários; admin leva `403` ao editar, remover, criar ou promover proprietário; dois proprietários podem rebaixar um ao outro; o último proprietário nunca some (`409`); ninguém remove a si mesmo; usuário de outra empresa responde `404`; email duplicado responde `409`.
@@ -320,7 +333,7 @@ sequenceDiagram
 - **Storage:** a rota de upload grava pelo storage injetado, com chave prefixada pela empresa e ignorando o nome enviado; o adaptador local recusa path traversal, não sobrescreve arquivos e é servido em `/uploads`.
 - **Agente:** tool executada com dados reais e o resultado devolvido ao modelo; **prompt injection tentando ler outra empresa**; tools paralelas; parâmetros inválidos; teto de iterações; histórico por usuário; eventos SSE; `503` sem chave.
 
-**E2E: 19 testes com Playwright** (`e2e/tests`), no navegador de verdade (desktop e celular), contra o app rodando. Só o LLM é simulado, com um SSE roteirizado interceptado no navegador: sem chave, sem custo e sempre o mesmo resultado. Cada teste cria e apaga os próprios dados.
+**E2E: 22 testes com Playwright** (`e2e/tests`), no navegador de verdade (desktop e celular), contra o app rodando. Só o LLM é simulado, com um SSE roteirizado interceptado no navegador: sem chave, sem custo e sempre o mesmo resultado. Cada teste cria e apaga os próprios dados.
 
 - **Login e sessão:** validação sem ida à API, erro genérico para senha errada, sessão que sobrevive ao recarregar (cookie de refresh, nada no `localStorage`) e termina no Sair, menu de cada papel, admin barrado em `/logs`.
 - **Catálogo:** criar com a máscara de preço e categoria reaproveitada, buscar, abrir o detalhe, editar e remover; filtros e ordenação na URL depois de recarregar; usuário em modo leitura; selecionar texto e soltar fora não fecha o modal.
@@ -328,6 +341,7 @@ sequenceDiagram
 - **Chat público:** link inexistente, conversa sem conta que sobrevive ao recarregar, proprietário desligando o link (vira "Chat não disponível") e religando.
 - **Equipe e logs:** admin não mexe no proprietário; proprietário adiciona e remove uma pessoa, e as duas ações aparecem nos Logs com filtro na URL.
 - **Celular:** lista como padrão, botão flutuante, menu de conta com Sair e barra de abas.
+- **Documentos do produto:** anexar briefing e planilha no cadastro, "Preencher com IA" preenchendo os campos, visibilidade por arquivo, criar, ver no detalhe com o selo de visibilidade, baixar o arquivo, mudar visibilidade e remover na edição; arquivo falso recusado pela API real (o produto é salvo e o aviso cita o arquivo); usuário sem botão de editar.
 
 ---
 
@@ -347,6 +361,10 @@ sequenceDiagram
 | PATCH | `/products/:id` | owner, admin | Atualiza parcialmente |
 | DELETE | `/products/:id` | owner, admin | Remove |
 | POST | `/products/images` | owner, admin | Upload (multipart `image`, JPG/PNG/WebP, 2 MB) → `{ url }` |
+| POST | `/products/documents/suggest` | owner, admin | Multipart `files` (até 3): a IA sugere `{ name, description, priceCents, category }`. Não grava nada |
+| GET/POST | `/products/:id/documents` | todos / owner, admin | Lista / anexa (multipart `files` + um `visibility` por arquivo: `internal` ou `public`) |
+| PATCH/DELETE | `/products/:id/documents/:documentId` | owner, admin | Muda a visibilidade / remove |
+| GET | `/products/:id/documents/:documentId/download` | todos | Baixa o original (autenticado, sem cache compartilhado) |
 | GET/POST | `/users` | owner, admin | Lista / cria pessoas da equipe |
 | PATCH/DELETE | `/users/:id` | owner, admin | Edita (nome, email, senha, papel) / remove. Admin não mexe em proprietário |
 | GET | `/audit-logs?page=&pageSize=&action=&userId=&exclude=` | owner | Logs de auditoria da empresa (`exclude=auth.login` esconde as entradas no painel) |
@@ -370,6 +388,7 @@ sequenceDiagram
   Junto, limite de gasto de **tokens** por empresa (hoje o teto do chat público é por número de mensagens).
 - Guardrails no agente: classificação de entrada, logs de tentativas de prompt injection e revisão de respostas.
 - Imagens num object storage (S3/R2/MinIO): um adaptador novo de `FileStorage`, com upload direto do navegador por URL pré-assinada, validação do tipo real do arquivo (magic bytes) e antivírus.
+- Documentos do produto: **OCR** para PDF escaneado (hoje recusado com explicação), antivírus no upload, storage privado em S3 com URL de download assinada e de vida curta, e extração em segundo plano (fila) para arquivos grandes. Para produtos com muitos documentos, busca dentro do texto (trechos relevantes à pergunta) em vez de mandar o texto inteiro ao modelo.
 - Auditoria: os logs já existem (tela **Logs**) e já gravam na mesma transação que a ação. Em produção eu configuraria `trust proxy` no Express para o IP vir do cabeçalho do load balancer (hoje, atrás de um proxy, ficaria o IP do proxy) e enviaria os logs também para um armazenamento só de escrita (S3 com object lock ou SIEM), para nem um proprietário conseguir apagá-los.
 
 **Escala**

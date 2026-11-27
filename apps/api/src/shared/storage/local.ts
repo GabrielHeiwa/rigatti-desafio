@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { assertSafeKey, type FileStorage, type StoredFile, type StoredFileInput } from "./types.js";
 
@@ -23,6 +23,10 @@ export class LocalDiskStorage implements FileStorage {
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, body, { flag: "wx" }); // wx: nunca sobrescreve um arquivo existente
     return { key, url: `${this.publicBaseUrl.replace(/\/$/, "")}/${key}` };
+  }
+
+  async read(key: string): Promise<Buffer> {
+    return readFile(this.resolve(key));
   }
 
   async delete(key: string): Promise<void> {

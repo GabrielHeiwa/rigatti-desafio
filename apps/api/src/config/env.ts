@@ -59,6 +59,8 @@ const envSchema = z.object({
 
   /** Diretório dos uploads, relativo ao cwd da API (servido em /uploads) */
   UPLOAD_DIR: z.string().min(1).default("uploads"),
+  /** Diretório dos documentos dos produtos (privado: não é servido em /uploads) */
+  DOCUMENTS_DIR: z.string().min(1).default("documents"),
 });
 
 export type Env = z.infer<typeof envSchema>;

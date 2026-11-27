@@ -13,6 +13,7 @@ import { ConversationModel } from "../modules/chat/conversation.model.js";
 import { ProductModel } from "../modules/products/product.model.js";
 import { AuditLogModel } from "../modules/audit/audit.model.js";
 import { RefreshTokenModel } from "../modules/auth/refreshToken.model.js";
+import { ProductDocumentModel } from "../modules/products/documents/document.model.js";
 import { ProductRepository, type ProductWrite } from "../modules/products/product.repository.js";
 import { UserModel } from "../modules/users/user.model.js";
 import { hashPassword } from "../modules/auth/auth.service.js";
@@ -87,6 +88,7 @@ export async function runSeed({ storage }: { storage?: FileStorage } = {}): Prom
     CompanyModel.deleteMany({}),
     AuditLogModel.deleteMany({}).setOptions({ skipTenantGuard: true }),
     RefreshTokenModel.deleteMany({}),
+    ProductDocumentModel.deleteMany({}).setOptions({ skipTenantGuard: true }),
   ]);
   // Garante os índices (email único etc.) mesmo com o banco recém-limpo
   await Promise.all([CompanyModel.syncIndexes(), UserModel.syncIndexes(), ProductModel.syncIndexes(), ConversationModel.syncIndexes(), AuditLogModel.syncIndexes()]);

@@ -19,7 +19,7 @@ COPY --from=build /app/apps/api/dist apps/api/dist
 # Fotos dos produtos do seed (não passam pelo tsc)
 COPY apps/api/seed-assets apps/api/seed-assets
 WORKDIR /app/apps/api
-RUN mkdir -p uploads && chown node:node uploads
+RUN mkdir -p uploads documents && chown node:node uploads documents
 USER node
 EXPOSE 3333
 # Popula o banco só na primeira subida e inicia a API

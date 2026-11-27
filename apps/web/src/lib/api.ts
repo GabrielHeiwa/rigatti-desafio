@@ -1,4 +1,4 @@
-import type { AuditAction, AuditLog, CategoryCount, CompanySettings, MemberInput, Paginated, Product, ProductInput, Session, TeamMember, ToolCall, User } from "./types";
+import type { AuditAction, AuditLog, CategoryCount, DocumentVisibility, ProductDocument, ProductSuggestion, CompanySettings, MemberInput, Paginated, Product, ProductInput, Session, TeamMember, ToolCall, User } from "./types";
 import { SSE_EVENT_SEPARATOR } from "./constants";
 
 export const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:3333";
@@ -118,6 +118,35 @@ export const api = {
     const form = new FormData();
     form.append("image", file);
     return request<{ data: { url: string } }>("/products/images", { method: "POST", body: form });
+  },
+
+  productDocuments: (productId: string) => request<{ data: ProductDocument[] }>(`/products/${productId}/documents`),
+  uploadProductDocuments: (productId: string, files: { file: File; visibility: DocumentVisibility }[]) => {
+    const form = new FormData();
+    for (const { file, visibility } of files) {
+      form.append("files", file);
+      form.append("visibility", visibility); // uma por arquivo, na mesma ordem
+    }
+    return request<{ data: ProductDocument[] }>(`/products/${productId}/documents`, { method: "POST", body: form });
+  },
+  setDocumentVisibility: (productId: string, documentId: string, visibility: DocumentVisibility) =>
+    request<{ data: ProductDocument }>(`/products/${productId}/documents/${documentId}`, { method: "PATCH", body: json({ visibility }) }),
+  deleteProductDocument: (productId: string, documentId: string) => request<void>(`/products/${productId}/documents/${documentId}`, { method: "DELETE" }),
+  /** A IA lê os arquivos e sugere os campos do cadastro (nada é gravado) */
+  suggestFromDocuments: (files: File[]) => {
+    const form = new FormData();
+    for (const file of files) form.append("files", file);
+    return request<{ data: ProductSuggestion }>("/products/documents/suggest", { method: "POST", body: form });
+  },
+  /** Documento interno: o download exige login, então vem por fetch (com o token) e vira um arquivo no navegador */
+  downloadProductDocument: async (productId: string, document: Pick<ProductDocument, "id" | "name">): Promise<void> => {
+    const res = await fetch(`${API_URL}/products/${productId}/documents/${document.id}/download`, { headers: { Authorization: `Bearer ${token}` } });
+    if (res.status === 401 && (await renewSession())) return api.downloadProductDocument(productId, document);
+    if (!res.ok) throw new ApiError(res.status, "DOWNLOAD_FAILED", "Não foi possível baixar o documento");
+    const url = URL.createObjectURL(await res.blob());
+    const link = Object.assign(window.document.createElement("a"), { href: url, download: document.name });
+    link.click();
+    URL.revokeObjectURL(url);
   },
 
   team: () => request<{ data: TeamMember[] }>("/users"),

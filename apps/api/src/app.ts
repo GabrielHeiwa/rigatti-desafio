@@ -23,13 +23,15 @@ export interface AppDeps {
   llm: LlmClient | null;
   /** Onde os uploads são gravados. */
   storage: FileStorage;
+  /** Documentos dos produtos (briefing, estoque...): privado, nunca servido direto em /uploads */
+  documentStorage: FileStorage;
 }
 
 /**
  * Monta o app sem abrir porta nem conectar no banco. Dependências entram por parâmetro
  * (o LLM e o storage), então os testes sobem o app com um LLM falso e storage em memória.
  */
-export function createApp({ llm, storage }: AppDeps) {
+export function createApp({ llm, storage, documentStorage }: AppDeps) {
   const app = express();
 
   app.disable("x-powered-by");
@@ -54,7 +56,7 @@ export function createApp({ llm, storage }: AppDeps) {
   // Rotas protegidas: autentica (JWT) -> resolve o tenant (req.ctx) -> rota
   const protectedRoutes = Router();
   protectedRoutes.use(authenticate, resolveTenant);
-  protectedRoutes.use("/products", productRoutes(storage));
+  protectedRoutes.use("/products", productRoutes(storage, documentStorage, llm));
   protectedRoutes.use("/users", usersRoutes());
   protectedRoutes.use("/audit-logs", auditRoutes());
   protectedRoutes.use("/company", companyRoutes());

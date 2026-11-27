@@ -76,6 +76,6 @@ describe("adaptador OpenAI", () => {
 
   it("expõe as tools como function tools com o JSON Schema", () => {
     const tools = toOpenAiTools(toolDefinitions);
-    expect(tools.map((t) => (t as { function: { name: string } }).function.name)).toEqual(["search_products", "get_product", "list_categories"]);
+    expect(tools.map((t) => (t as { function: { name: string } }).function.name)).toEqual(["search_products", "get_product", "read_product_documents", "list_categories"]);
   });
 });

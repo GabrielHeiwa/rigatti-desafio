@@ -1,5 +1,6 @@
 import { MessageSquareText, Pencil, Trash2 } from "lucide-react";
 import { Link } from "react-router";
+import { ProductDocumentsList } from "./ProductDocuments";
 import { ProductImage } from "./ProductImage";
 import { Badge, Button, Sheet } from "./ui";
 import type { Product } from "@/lib/types";
@@ -15,6 +16,7 @@ export function ProductDetailSheet({
   onEdit,
   onDelete,
   askHref,
+  showDocuments = false,
 }: {
   product: Product | null;
   onClose: () => void;
@@ -22,6 +24,8 @@ export function ProductDetailSheet({
   onDelete?: (p: Product) => void;
   /** Link para perguntar ao assistente sobre o produto (no chat da equipe) */
   askHref?: (p: Product) => string;
+  /** Mostra os documentos anexados (só no painel logado; no chat público, não) */
+  showDocuments?: boolean;
 }) {
   return (
     <Sheet open={!!product} onClose={onClose} label={product ? `Detalhes de ${product.name}` : "Detalhes do produto"}>
@@ -35,6 +39,7 @@ export function ProductDetailSheet({
               <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{formatBRL(product.priceCents)}</p>
             </div>
             <p className="whitespace-pre-line text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">{product.description || "Sem descrição."}</p>
+            {showDocuments && <ProductDocumentsList productId={product.id} />}
 
             {(onEdit || onDelete || askHref) && (
               <div className="flex flex-wrap gap-2 border-t border-zinc-100 pt-4 dark:border-zinc-800">

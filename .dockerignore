@@ -4,3 +4,4 @@
 .git
 apps/api/uploads/*
 !apps/api/uploads/.gitkeep
+apps/api/documents/

@@ -12,6 +12,9 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "product.update": "Editou produto",
   "product.delete": "Removeu produto",
   "product.image_upload": "Enviou imagem",
+  "product.document_add": "Anexou documento a",
+  "product.document_visibility": "Mudou quem vê um documento de",
+  "product.document_remove": "Removeu documento de",
   "user.create": "Adicionou pessoa",
   "user.update": "Editou pessoa",
   "user.delete": "Removeu pessoa",
@@ -23,7 +26,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
 /** Grupos do filtro da tela */
 export const AUDIT_ACTION_GROUPS: { label: string; actions: AuditAction[] }[] = [
   { label: "Acesso", actions: ["auth.login", "auth.login_failed", "auth.register"] },
-  { label: "Produtos", actions: ["product.create", "product.update", "product.delete", "product.image_upload"] },
+  { label: "Produtos", actions: ["product.create", "product.update", "product.delete", "product.image_upload", "product.document_add", "product.document_visibility", "product.document_remove"] },
   { label: "Equipe", actions: ["user.create", "user.update", "user.delete"] },
   { label: "Assistente", actions: ["chat.message", "chat.clear", "company.public_chat"] },
 ];
@@ -44,8 +47,11 @@ const FIELD_LABELS: Record<string, string> = {
   publicChatEnabled: "Chat público",
 };
 
+const VISIBILITY_LABELS: Record<string, string> = { internal: "interno", public: "pode usar com clientes" };
+
 function formatValue(field: string, value: unknown): string {
   if (value === null || value === undefined || value === "") return "vazio";
+  if (value === "internal" || value === "public") return VISIBILITY_LABELS[value]!;
   if (field === "priceCents" && typeof value === "number") return formatBRL(value);
   if (field === "role") return ROLE_LABELS[value as Role] ?? String(value);
   if (field === "imageUrl") return "nova imagem";
@@ -69,6 +75,7 @@ export function describeMetadata(log: AuditLog): string | null {
   if (!m) return null;
   if (log.action === "chat.message" && typeof m.preview === "string") return `"${m.preview}${(m.length as number) > m.preview.length ? "…" : ""}"`;
   if ((log.action === "user.create" || log.action === "user.delete") && typeof m.role === "string") return `Papel: ${ROLE_LABELS[m.role as Role] ?? m.role}`;
+  if (Array.isArray(m.documents)) return (m.documents as string[]).join(", ");
   if (log.action === "product.delete" && typeof m.priceCents === "number") return `${m.category} · ${formatBRL(m.priceCents)}`;
   return null;
 }

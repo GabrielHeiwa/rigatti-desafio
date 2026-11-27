@@ -11,6 +11,9 @@ import { productService, type ProductDTO } from "./product.service.js";
 import { audit, diffFields } from "../audit/audit.service.js";
 import { ALLOWED_IMAGE_TYPES, UPLOAD_MAX_BYTES } from "../../shared/constants.js";
 import { transaction } from "../../db/transaction.js";
+import type { LlmClient } from "../chat/llm/index.js";
+import { documentRoutes } from "./documents/documents.routes.js";
+import { productDocumentsService } from "./documents/documents.service.js";
 
 // Em memória (limite em UPLOAD_MAX_BYTES): quem decide onde o arquivo vai parar é o FileStorage injetado
 const upload = multer({
@@ -30,8 +33,9 @@ const upload = multer({
 const AUDITED_PRODUCT_FIELDS: (keyof ProductDTO & string)[] = ["name", "description", "priceCents", "category", "imageUrl"];
 const target = (p: ProductDTO) => ({ type: "product" as const, id: p.id, label: p.name });
 
-export function productRoutes(storage: FileStorage): Router {
+export function productRoutes(storage: FileStorage, documentStorage: FileStorage, llm: LlmClient | null): Router {
   const router = Router();
+  router.use(documentRoutes(documentStorage, llm)); // documentos do produto (briefing, estoque...)
   const service = (req: Parameters<typeof getCtx>[0]) => productService(getCtx(req).companyId);
 
   // Quem pode o quê está em shared/abilities.ts
@@ -73,11 +77,14 @@ export function productRoutes(storage: FileStorage): Router {
 
   router.delete("/:id", authorize("delete", "Product"), async (req, res) => {
     const id = parseObjectId(req.params.id);
-    await transaction(async () => {
+    const documentKeys = await transaction(async () => {
       const product = await service(req).get(id);
       await service(req).remove(id);
+      const keys = await productDocumentsService(getCtx(req).companyId, documentStorage).removeAllOf(id); // documentos vão junto
       await audit(req, { action: "product.delete", target: target(product), metadata: { priceCents: product.priceCents, category: product.category } });
+      return keys;
     });
+    for (const key of documentKeys) await documentStorage.delete(key); // arquivos só saem depois do commit
     res.status(204).end();
   });
 

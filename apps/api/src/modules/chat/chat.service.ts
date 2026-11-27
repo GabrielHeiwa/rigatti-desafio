@@ -48,7 +48,8 @@ export function chatService(llm: LlmClient | null) {
       this.ensureAvailable();
       const history = clientHistory.slice(-CHAT_HISTORY_WINDOW);
       while (history[0]?.role === "assistant") history.shift();
-      return runAgent({ llm: llm!, ctx: { companyId: company.id, companyName: company.name }, history, message, events });
+      // audience "public": o cliente só vê documentos marcados como "pode usar com clientes"
+      return runAgent({ llm: llm!, ctx: { companyId: company.id, companyName: company.name, audience: "public" }, history, message, events });
     },
 
     async send(ctx: RequestContext, message: string, events?: AgentEvents) {
@@ -63,7 +64,7 @@ export function chatService(llm: LlmClient | null) {
 
       const result = await runAgent({
         llm: llm!,
-        ctx: { companyId: ctx.companyId, companyName: ctx.companyName },
+        ctx: { companyId: ctx.companyId, companyName: ctx.companyName, audience: "team" },
         history,
         message,
         events,

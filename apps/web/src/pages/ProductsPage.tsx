@@ -256,6 +256,7 @@ export function ProductsPage() {
         onEdit={actions ? fromDetail(actions.onEdit) : undefined}
         onDelete={actions ? fromDetail(actions.onDelete) : undefined}
         askHref={(p) => `/chat?pergunta=${encodeURIComponent(`Me fale mais sobre "${p.name}"`)}`}
+        showDocuments
       />
 
       <ProductFormDialog

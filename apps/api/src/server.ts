@@ -23,8 +23,11 @@ async function main() {
 
   const storage = new LocalDiskStorage(path.resolve(process.cwd(), env.UPLOAD_DIR), `${env.PUBLIC_URL}/uploads`);
   await storage.init();
+  // Pasta separada e NÃO servida em /uploads: documentos internos só saem por rota autenticada
+  const documentStorage = new LocalDiskStorage(path.resolve(process.cwd(), env.DOCUMENTS_DIR), "");
+  await documentStorage.init();
 
-  const server = createApp({ llm, storage }).listen(env.PORT, () => {
+  const server = createApp({ llm, storage, documentStorage }).listen(env.PORT, () => {
     logger.info(`API rodando em http://localhost:${env.PORT}`);
   });
 
