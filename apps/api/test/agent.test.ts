@@ -67,7 +67,15 @@ describe("agente de IA com tool calling", () => {
     const results = toolResultsOf(llm.requests[1]!);
     expect(results.map((r) => r.id).sort()).toEqual(["a", "b"]);
     const cheap = JSON.parse(results.find((r) => r.id === "b")!.content);
-    expect(cheap.products.length).toBeGreaterThan(0);
+    // O filtro de preço foi aplicado de verdade: só os produtos até R$ 50 do Café Aroma, todos eles
+    const toCents = (price: string) => Number(price.replace(/[^\d,]/g, "").replace(",", "."));
+    expect(cheap.products.every((p: { price: string }) => toCents(p.price) <= 50)).toBe(true);
+    expect(cheap.products.map((p: { name: string }) => p.name).sort()).toEqual([
+      "Café Descafeinado Suave 250g",
+      "Café Especial Bourbon Amarelo 250g",
+      "Cápsulas Lungo Intenso (10 un)",
+      "Cápsulas Ristretto (10 un)",
+    ]);
   });
 
   it("parâmetros inválidos do modelo viram tool_result de erro, sem derrubar a conversa", async () => {
