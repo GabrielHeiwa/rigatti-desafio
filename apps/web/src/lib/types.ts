@@ -1,0 +1,67 @@
+// Contratos da API (espelham os DTOs do backend)
+
+export type Role = "admin" | "user";
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  companyId: string;
+  companyName: string;
+}
+
+export interface Session {
+  token: string;
+  user: User;
+}
+
+export interface Product {
+  id: string;
+  name: string;
+  description: string;
+  priceCents: number;
+  category: string;
+  imageUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProductInput {
+  name: string;
+  description: string;
+  priceCents: number;
+  category: string;
+  imageUrl: string | null;
+}
+
+export interface CategoryCount {
+  category: string;
+  count: number;
+}
+
+export interface Paginated<T> {
+  data: T[];
+  meta: { total: number; page: number; pageSize: number };
+}
+
+export interface ToolCall {
+  name: string;
+  input: unknown;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  products: Product[];
+  toolCalls?: ToolCall[];
+  status?: "streaming" | "done" | "error";
+}
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+}

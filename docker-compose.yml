@@ -1,0 +1,58 @@
+# Setup completo (recomendado):  docker compose up --build
+#   front: http://localhost:5173   API: http://localhost:3333   (seed automático na 1ª subida)
+# Só o banco (para rodar com npm run dev):  docker compose up -d mongo
+services:
+  mongo:
+    image: mongo:7
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    ports:
+      - "3333:3333"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MONGO_URI: mongodb://mongo:27017/rigatti
+      PORT: "3333"
+      # Valor de demonstração para o compose subir sem .env. Em produção vem de um secret manager.
+      JWT_SECRET: ${JWT_SECRET:-segredo-de-demonstracao-docker-compose-troque-em-producao}
+      CORS_ORIGIN: http://localhost:5173
+      PUBLIC_URL: http://localhost:3333
+    volumes:
+      - uploads:/app/apps/api/uploads
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3333/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_API_URL: http://localhost:3333
+    ports:
+      - "5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  mongo-data:
+  uploads:
